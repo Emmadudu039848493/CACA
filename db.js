@@ -3,8 +3,8 @@
 // les données existantes ne sont jamais effacées par une mise à jour.
 
 export const DB_NAME = 'caca';
-export const SCHEMA_VERSION = 1;
-export const STORES = ['meta', 'subjects'];
+export const SCHEMA_VERSION = 2;
+export const STORES = ['meta', 'subjects', 'tasks', 'files'];
 
 let dbPromise = null;
 
@@ -22,7 +22,12 @@ export function openDB() {
         db.createObjectStore('meta', { keyPath: 'key' });
         db.createObjectStore('subjects', { keyPath: 'id' });
       }
-      // Versions futures : if (event.oldVersion < 2) { ... }
+      if (event.oldVersion < 2) {
+        const tasks = db.createObjectStore('tasks', { keyPath: 'id' });
+        tasks.createIndex('date', 'date');
+        db.createObjectStore('files', { keyPath: 'id' });
+      }
+      // Versions futures : if (event.oldVersion < 3) { ... }
     };
     request.onsuccess = () => {
       const db = request.result;
@@ -111,5 +116,28 @@ export async function replaceAll(data) {
     os.clear();
     (data[s] || []).forEach((v) => os.put(v));
   });
+  await done(tx);
+}
+
+export async function get(store, key) {
+  const db = await openDB();
+  return asPromise(db.transaction(store).objectStore(store).get(key));
+}
+
+// Enregistre une tâche, ajoute ses nouveaux fichiers et retire ceux supprimés, en une seule transaction.
+export async function saveTaskWithFiles(task, newFiles, removedFileIds) {
+  const db = await openDB();
+  const tx = db.transaction(['tasks', 'files'], 'readwrite');
+  tx.objectStore('tasks').put(task);
+  newFiles.forEach((f) => tx.objectStore('files').put(f));
+  removedFileIds.forEach((id) => tx.objectStore('files').delete(id));
+  await done(tx);
+}
+
+export async function deleteTaskWithFiles(taskId, fileIds) {
+  const db = await openDB();
+  const tx = db.transaction(['tasks', 'files'], 'readwrite');
+  tx.objectStore('tasks').delete(taskId);
+  fileIds.forEach((id) => tx.objectStore('files').delete(id));
   await done(tx);
 }

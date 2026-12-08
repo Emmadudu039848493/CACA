@@ -11,11 +11,42 @@ async function sha256(text) {
 }
 
 function counts(data) {
-  return { subjects: (data.subjects || []).length };
+  return { subjects: (data.subjects || []).length, tasks: (data.tasks || []).length, files: (data.files || []).length };
+}
+
+async function blobToBase64(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+function base64ToBlob(b64, type) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type });
+}
+
+// Les fichiers joints sont convertis en texte pour tenir dans le fichier de sauvegarde.
+async function serialize(data) {
+  const files = await Promise.all((data.files || []).map(async (f) => {
+    const { blob, ...rest } = f;
+    return { ...rest, base64: blob ? await blobToBase64(blob) : '' };
+  }));
+  return { ...data, files };
+}
+
+function deserialize(data) {
+  const files = (data.files || []).map((f) => {
+    const { base64, ...rest } = f;
+    return { ...rest, blob: base64ToBlob(base64 || '', rest.type || 'application/octet-stream') };
+  });
+  return { ...data, files };
 }
 
 export async function buildBackup(appVersion) {
-  const data = await exportAll();
+  const data = await serialize(await exportAll());
   return {
     app: APP_ID,
     format: BACKUP_FORMAT,
@@ -71,12 +102,16 @@ export async function verifyBackup(text) {
       exportedAt: backup.exportedAt,
       appVersion: backup.appVersion,
       subjects: Array.isArray(backup.data.subjects) ? backup.data.subjects.length : 0,
+      tasks: Array.isArray(backup.data.tasks) ? backup.data.tasks.length : 0,
+      files: Array.isArray(backup.data.files) ? backup.data.files.length : 0,
     } : null,
   };
 }
 
 export async function restoreBackup(backup) {
-  await replaceAll(backup.data);
+  let data;
+  try { data = deserialize(backup.data); } catch { throw new Error('Un fichier joint de la sauvegarde est abîmé : rien n\u2019a été modifié.'); }
+  await replaceAll(data);
   await setMeta('lastRestoreAt', new Date().toISOString());
 }
 

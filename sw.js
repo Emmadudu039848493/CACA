@@ -1,6 +1,6 @@
 // Service worker : garde l'app en mémoire pour qu'elle marche sans internet.
 // Changer VERSION à chaque mise à jour : l'iPad détecte alors la nouvelle version.
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const CACHE = `caca-${VERSION}`;
 const FICHIERS = [
   './',
