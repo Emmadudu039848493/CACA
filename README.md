@@ -6,6 +6,9 @@ Application personnelle d'organisation, installée sur iPad depuis Safari (appli
 - Fonctionne hors ligne une fois installée.
 - Sauvegarde : fichier `.json` vérifié par empreinte SHA-256, à ranger dans l'app Fichiers.
 
+## Version 1.3.0 — matières prêtes, dossiers, révision libre
+12 matières créées d'office (seulement celles qui manquent), flashcards rangées par matière puis par dossier, révision « au hasard » dans tous les paquets ou au choix (matière, dossier, paquet ; toutes, jamais vues, à revoir ou ratées ; dans l'ordre ou mélangé), révision des cartes ratées en fin de séance, import avec choix des paquets, de la matière et du dossier (colonne `dossier` facultative dans le CSV).
+
 ## Version 1.2.0 — version 1 complète (lots 3, 4 et 5)
 Chronomètre par tâche avec préréglages, heures par matière (semaine/mois), sauvegarde rapide (.json) et complète (.zip), flashcards numériques et papier avec méthode des J, import CSV, plan de révision, bulle pense-bête, calculatrice, rappels vers l'app Calendrier (.ics).
 

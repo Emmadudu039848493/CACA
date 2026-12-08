@@ -2,7 +2,7 @@
 import { batch, setMeta } from './db.js';
 import {
   state, $, esc, uid, aujourdhui, ajouterJours, ecartJours, dateMoyenne, toast, openDialog, confirmer,
-  ICON, matiere, rafraichir, pluriel, PALETTE, hooks,
+  ICON, matiere, rafraichir, pluriel, PALETTE, hooks, sansAccent,
 } from './commun.js';
 
 export const TYPES = ['Définition', 'Repère', 'Cas de classe', 'Oral', 'Autre'];
@@ -115,9 +115,89 @@ function numerosPapier(liste) {
   return liste.map((c) => c.paperNumber).sort((a, b) => a - b);
 }
 
-function badgeMatiere(subjectId) {
-  const m = matiere(subjectId);
-  return m ? `<span class="puce-mini"><span class="point" style="background:${esc(m.color)}"></span>${esc(m.name)}</span>` : '';
+
+
+/* ---------- Matières, dossiers et paquets ---------- */
+const sid = (x) => (x && x.subjectId && matiere(x.subjectId) ? x.subjectId : null);
+export const dossier = (id) => state.folders.find((f) => f.id === id) || null;
+const fid = (d) => (d.folderId && dossier(d.folderId) ? d.folderId : null);
+const cartesNum = () => state.cards.filter((c) => !estPapier(c));
+const nomMatiere = (id) => (matiere(id) ? matiere(id).name : 'Sans matière');
+
+function groupesMatieres() {
+  return [...state.subjects.map((m) => m.id), null].map((id) => ({
+    id,
+    m: id ? matiere(id) : null,
+    dossiers: state.folders.filter((f) => sid(f) === id),
+    paquets: state.decks.filter((d) => sid(d) === id),
+  }));
+}
+
+function optionsPaquetsParMatiere() {
+  return groupesMatieres()
+    .map((g) => [g.m ? g.m.name : 'Sans matière', g.paquets.filter((d) => d.kind !== 'papier')])
+    .filter(([, l]) => l.length);
+}
+
+function htmlPaquet(d, jour) {
+  const s = statsPaquet(d);
+  const papierJour = d.kind === 'papier' ? numerosPapier(jour.papier.filter((c) => c.deckId === d.id)) : [];
+  return `<li class="paquet">
+      <div class="paquet-tete"><b>${esc(d.name)}</b><span class="badge ${d.kind === 'papier' ? 'papier' : ''}">${d.kind === 'papier' ? 'Papier' : 'Numérique'}</span></div>
+      <div class="tache-infos"><span>${pluriel(s.total, 'carte')}</span><span>${s.apprises} apprise${s.apprises > 1 ? 's' : ''}</span>${s.dues ? `<span class="fort">${s.dues} à revoir</span>` : ''}</div>
+      ${d.kind === 'papier' ? `<p class="texte">${papierJour.length ? `Sortir aujourd’hui : <b>n° ${papierJour.join(', ')}</b>` : `Rien à sortir aujourd’hui${s.prochaine ? ` · prochaine révision ${quandProchaine(s.prochaine)}` : ''}.`}</p>` : ''}
+      <div class="actions">
+        ${d.kind === 'papier'
+          ? `<button class="btn ${papierJour.length ? 'primaire' : ''}" data-action="papier-noter" data-id="${d.id}" ${papierJour.length ? '' : 'disabled'}>Noter mes réponses</button>`
+          : `<button class="btn mauve" data-action="reviser-paquet" data-id="${d.id}" ${s.total ? '' : 'disabled'}>Réviser</button><button class="btn" data-action="carte-nouvelle" data-deck="${d.id}">${ICON.plus} Carte</button>`}
+        <button class="btn icone discret" data-action="paquet-modifier" data-id="${d.id}" aria-label="Modifier ou ranger le paquet ${esc(d.name)}">${ICON.crayon}</button>
+      </div>
+    </li>`;
+}
+
+function sectionsMatieres(jour) {
+  const k = aujourdhui();
+  const groupes = groupesMatieres().filter((g) => g.paquets.length || g.dossiers.length);
+  const vides = state.subjects.filter((m) => !groupes.some((g) => g.id === m.id));
+  return groupes.map((g) => {
+    const cle = g.id || 'sans';
+    const ids = new Set(g.paquets.map((d) => d.id));
+    const cartes = state.cards.filter((c) => ids.has(c.deckId));
+    const dues = cartes.filter((c) => aReviser(c, k)).length;
+    const num = cartes.filter((c) => !estPapier(c)).length;
+    const libres = g.paquets.filter((d) => !fid(d));
+    const couleur = g.m ? g.m.color : '#B9AEB4';
+    return `<details class="section-matiere" data-section="${cle}" ${state.sectionsFermees.has(cle) ? '' : 'open'} style="--couleur:${esc(couleur)}">
+      <summary>
+        <span class="point" style="background:${esc(couleur)}" aria-hidden="true"></span>
+        <span class="section-nom">${esc(g.m ? g.m.name : 'Sans matière')}</span>
+        <span class="section-infos">${pluriel(g.paquets.length, 'paquet')} · ${pluriel(cartes.length, 'carte')}${dues ? ` · <b>${dues} à revoir</b>` : ''}</span>
+        <span class="chevron" aria-hidden="true">${ICON.bas}</span>
+      </summary>
+      <div class="section-corps">
+        <div class="actions">
+          <button class="btn mauve petit" data-action="reviser-matiere" data-id="${g.id || ''}" ${num ? '' : 'disabled'}>${ICON.melange} Réviser la matière</button>
+          <button class="btn petit" data-action="dossier-nouveau" data-matiere="${g.id || ''}">${ICON.dossier} Dossier</button>
+          <button class="btn petit" data-action="paquet-nouveau" data-matiere="${g.id || ''}">${ICON.plus} Paquet</button>
+        </div>
+        ${g.dossiers.map((f) => {
+          const pq = g.paquets.filter((d) => fid(d) === f.id);
+          const n = state.cards.filter((c) => pq.some((d) => d.id === c.deckId) && !estPapier(c)).length;
+          return `<div class="dossier">
+            <div class="dossier-tete">
+              <span class="dossier-nom">${ICON.dossier}<b>${esc(f.name)}</b><span class="aide">${pluriel(pq.length, 'paquet')}</span></span>
+              <span class="actions">
+                <button class="btn petit mauve" data-action="reviser-dossier" data-id="${f.id}" ${n ? '' : 'disabled'}>Réviser</button>
+                <button class="btn icone discret" data-action="dossier-modifier" data-id="${f.id}" aria-label="Modifier le dossier ${esc(f.name)}">${ICON.crayon}</button>
+              </span>
+            </div>
+            ${pq.length ? `<ul class="paquets">${pq.map((d) => htmlPaquet(d, jour)).join('')}</ul>` : '<p class="aide">Dossier vide : touche le crayon d’un paquet pour le ranger ici.</p>'}
+          </div>`;
+        }).join('')}
+        ${libres.length ? `${g.dossiers.length ? '<p class="etiquette">Hors dossier</p>' : ''}<ul class="paquets">${libres.map((d) => htmlPaquet(d, jour)).join('')}</ul>` : ''}
+      </div>
+    </details>`;
+  }).join('') + (vides.length ? `<p class="aide">Matières encore sans paquet : ${esc(vides.map((m) => m.name).join(', '))}.</p>` : '');
 }
 
 export function pageCartes() {
@@ -132,35 +212,30 @@ export function pageCartes() {
   const total = liste.length;
   liste = liste.slice(0, state.limiteCartes);
   const k = aujourdhui();
-  const paquetsHtml = state.decks.map((d) => {
-    const s = statsPaquet(d);
-    const papierJour = d.kind === 'papier' ? numerosPapier(jour.papier.filter((c) => c.deckId === d.id)) : [];
-    return `<li class="paquet">
-      <div class="paquet-tete"><b>${esc(d.name)}</b><span class="badge ${d.kind === 'papier' ? 'papier' : ''}">${d.kind === 'papier' ? 'Papier' : 'Numérique'}</span></div>
-      <div class="tache-infos">${badgeMatiere(d.subjectId)}<span>${pluriel(s.total, 'carte')}</span><span>${s.apprises} apprise${s.apprises > 1 ? 's' : ''}</span>${s.dues ? `<span class="fort">${s.dues} à revoir</span>` : ''}</div>
-      ${d.kind === 'papier' ? `<p class="texte">${papierJour.length ? `Sortir aujourd’hui : <b>n° ${papierJour.join(', ')}</b>` : `Rien à sortir aujourd’hui${s.prochaine ? ` · prochaine révision ${quandProchaine(s.prochaine)}` : ''}.`}</p>` : ''}
-      <div class="actions">
-        ${d.kind === 'papier'
-          ? `<button class="btn ${papierJour.length ? 'primaire' : ''}" data-action="papier-noter" data-id="${d.id}" ${papierJour.length ? '' : 'disabled'}>Noter mes réponses</button>`
-          : `<button class="btn" data-action="carte-nouvelle" data-deck="${d.id}">${ICON.plus} Carte</button>`}
-        <button class="btn icone discret" data-action="paquet-modifier" data-id="${d.id}" aria-label="Modifier le paquet ${esc(d.name)}">${ICON.crayon}</button>
-      </div>
-    </li>`;
-  }).join('');
-  const options = [['', 'Tous les paquets'], ...state.decks.filter((d) => d.kind !== 'papier').map((d) => [d.id, d.name])];
+  const nbNum = state.cards.filter((c) => !estPapier(c)).length;
+  const groupesOptions = optionsPaquetsParMatiere();
   return `
     <div class="entete"><div><h1 tabindex="-1">Flashcards</h1>
-      <p class="sous-titre">${nbJour ? `${pluriel(nbJour, 'carte numérique', 'cartes numériques')} à réviser aujourd’hui` : 'Rien à réviser en numérique aujourd’hui'}${jour.papier.length ? ` · ${pluriel(jour.papier.length, 'carte papier', 'cartes papier')}` : ''}</p></div>
+      <p class="sous-titre">${nbJour ? `${pluriel(nbJour, 'carte numérique', 'cartes numériques')} prévue${nbJour > 1 ? 's' : ''} aujourd’hui par la méthode des J` : 'Rien de prévu aujourd’hui par la méthode des J : tu peux réviser librement'}${jour.papier.length ? ` · ${pluriel(jour.papier.length, 'carte papier', 'cartes papier')}` : ''}</p></div>
       <div class="actions">
-        <a class="btn primaire ${nbJour ? '' : 'inactif'}" href="#/revision" ${nbJour ? '' : 'aria-disabled="true"'}>Réviser celles du jour${nbJour ? ` (${nbJour})` : ''}</a>
         <label class="btn" for="import-cartes">${ICON.import} Importer</label>
         <input type="file" id="import-cartes" class="visually-hidden" accept=".csv,.tsv,.txt,text/csv,text/plain">
+        <button class="btn" data-action="dossier-nouveau">${ICON.dossier} Dossier</button>
         <button class="btn" data-action="paquet-nouveau">${ICON.plus} Paquet</button>
       </div>
     </div>
+    <section class="carte mauve bloc-reviser" aria-labelledby="titre-reviser">
+      <h2 id="titre-reviser">Réviser</h2>
+      <div class="actions">
+        <a class="btn primaire ${nbJour ? '' : 'inactif'}" href="#/revision" ${nbJour ? '' : 'aria-disabled="true"'}>${ICON.revision} Celles du jour${nbJour ? ` (${nbJour})` : ''}</a>
+        <button class="btn" data-action="reviser-hasard" ${nbNum ? '' : 'disabled'}>${ICON.melange} Au hasard, tous paquets</button>
+        <button class="btn" data-action="reviser-choix" ${nbNum ? '' : 'disabled'}>${ICON.cartes} Je choisis quoi réviser</button>
+      </div>
+      <p class="aide">« Au hasard » mélange ${nbNum ? pluriel(Math.min(20, nbNum), 'carte') : 'des cartes'} de tous tes paquets. « Je choisis » : une matière, un dossier ou un paquet, dans l’ordre ou mélangé.</p>
+    </section>
     <section aria-labelledby="titre-paquets">
-      <h2 id="titre-paquets" class="titre-section">Mes paquets</h2>
-      ${state.decks.length ? `<ul class="paquets">${paquetsHtml}</ul>` : `<div class="carte beige"><p class="texte">Crée un premier paquet : <b>numérique</b> pour réviser les questions dans l’app, ou <b>papier</b> pour suivre tes cartes papier par leur numéro. Tu peux aussi importer un fichier de cartes préparé avec Claude.</p></div>`}
+      <h2 id="titre-paquets" class="titre-section">Mes paquets par matière</h2>
+      ${state.decks.length || state.folders.length ? sectionsMatieres(jour) : `<div class="carte beige"><p class="texte">Crée un premier paquet : <b>numérique</b> pour réviser les questions dans l’app, ou <b>papier</b> pour suivre tes cartes papier par leur numéro. Tu peux aussi importer un fichier de cartes préparé avec Claude. Range tes paquets dans des <b>dossiers</b> à l’intérieur de chaque matière.</p></div>`}
     </section>
     <section class="carte" aria-labelledby="titre-questions">
       <div class="carte-tete"><h2 id="titre-questions">Questions</h2><span class="compteur">${total}</span></div>
@@ -169,7 +244,7 @@ export function pageCartes() {
           ${[['jour', 'À réviser aujourd’hui'], ['toutes', 'Toutes'], ['ratees', 'Cartes ratées']].map(([v, n]) => `<button data-action="filtre-cartes" data-filtre="${v}" aria-pressed="${filtre === v}">${n}</button>`).join('')}
         </div>
         <label class="visually-hidden" for="filtre-paquet">Paquet</label>
-        <select id="filtre-paquet" class="select-compact">${options.map(([v, n]) => `<option value="${esc(v)}" ${state.paquetFiltre === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+        <select id="filtre-paquet" class="select-compact"><option value="">Tous les paquets</option>${groupesOptions.map(([titre, liste]) => `<optgroup label="${esc(titre)}">${liste.map((d) => `<option value="${d.id}" ${state.paquetFiltre === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</optgroup>`).join('')}</select>
       </div>
       ${liste.length ? `<ul class="questions">${liste.map((c) => {
         const ouverte = ouvertes.has(c.id);
@@ -194,11 +269,37 @@ export function pageCartes() {
 }
 
 /* ---------- Séance de révision, une carte à la fois ---------- */
+// Deux sortes de séances : celle du jour (méthode des J) et les séances libres (choix ou hasard).
 let seance = null;
+let seanceEnAttente = false;
+const nouvelleSeanceVide = (ids, titre, libre) => ({ ids, i: 0, visible: false, titre, libre, ratees: [], bilan: { revoir: 0, difficile: 0, savais: 0 } });
+
 export function preparerSeance() {
   const jour = aFaireAujourdhui();
-  seance = { ids: jour.numeriques.map((c) => c.id), i: 0, visible: false, bilan: { revoir: 0, difficile: 0, savais: 0 } };
+  seance = nouvelleSeanceVide(jour.numeriques.map((c) => c.id), 'Révision du jour', false);
 }
+
+function melanger(liste) {
+  const t = liste.slice();
+  for (let i = t.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [t[i], t[j]] = [t[j], t[i]]; }
+  return t;
+}
+
+function ordreNaturel(a, b) {
+  return (ordrePaquet(a.deckId) - ordrePaquet(b.deckId)) || a.createdAt.localeCompare(b.createdAt);
+}
+
+export function lancerSeance(cartes, titre) {
+  if (!cartes.length) { toast('Aucune carte à réviser ici.'); return; }
+  seance = nouvelleSeanceVide(cartes.map((c) => c.id), titre, true);
+  if (location.hash === '#/revision') { hooks.render(); return; }
+  seanceEnAttente = true;
+  location.hash = '#/revision';
+}
+
+// En séance libre, une carte qui n'était pas prévue ne change de planning que si on la rate.
+const compteDansJ = (c, g) => !seance || !seance.libre || estNouvelle(c) || aReviser(c) || g === 'revoir';
+const libelleBouton = (c, g) => (compteDansJ(c, g) ? libelleIntervalle(c, g) : 'planning inchangé');
 
 export function pageRevision() {
   if (!seance) preparerSeance();
@@ -206,17 +307,25 @@ export function pageRevision() {
   if (!n || seance.i >= n) {
     const b = seance.bilan;
     const fait = b.revoir + b.difficile + b.savais;
-    return `<div class="entete"><h1 tabindex="-1">Révision du jour</h1></div>
+    const ratees = seance.ratees.filter((id) => state.cards.some((c) => c.id === id));
+    return `<div class="entete"><h1 tabindex="-1">${esc(seance.titre)}</h1></div>
       <section class="carte ${fait ? 'vert' : ''}">
-        <h2>${fait ? 'Séance terminée' : 'Rien à réviser maintenant'}</h2>
-        ${fait ? `<p class="texte" style="color:inherit">${pluriel(fait, 'carte')} révisée${fait > 1 ? 's' : ''} : ${b.savais} je savais · ${b.difficile} difficile${b.difficile > 1 ? 's' : ''} · ${b.revoir} à revoir.</p>` : '<p class="texte">Toutes tes cartes numériques du jour sont faites. Pense aux cartes papier si l’app t’en indique.</p>'}
-        <div class="actions"><a class="btn primaire" href="#/cartes">Retour aux flashcards</a><a class="btn" href="#/accueil">Accueil</a></div>
+        <h2>${fait ? 'Séance terminée' : seance.libre ? 'Aucune carte dans cette sélection' : 'Rien de prévu aujourd’hui'}</h2>
+        ${fait ? `<p class="texte" style="color:inherit">${pluriel(fait, 'carte')} révisée${fait > 1 ? 's' : ''} : ${b.savais} je savais · ${b.difficile} difficile${b.difficile > 1 ? 's' : ''} · ${b.revoir} à revoir.</p>`
+          : '<p class="texte">La méthode des J n’a rien prévu pour l’instant (elle répartit tes nouvelles cartes jusqu’à ta date de fin d’apprentissage). Tu peux réviser librement : au hasard ou en choisissant tes paquets.</p>'}
+        <div class="actions">
+          ${ratees.length ? `<button class="btn primaire" data-action="reviser-ratees">Revoir les ${pluriel(ratees.length, 'carte ratée', 'cartes ratées')}</button>` : ''}
+          <button class="btn ${ratees.length ? '' : 'primaire'}" data-action="reviser-hasard">${ICON.melange} Au hasard</button>
+          <button class="btn" data-action="reviser-choix">Je choisis quoi réviser</button>
+          <a class="btn" href="#/cartes">Retour aux flashcards</a>
+        </div>
       </section>`;
   }
   const c = state.cards.find((x) => x.id === seance.ids[seance.i]);
   if (!c) { seance.i += 1; return pageRevision(); }
   const d = paquet(c.deckId);
-  return `<div class="entete"><div><p class="etiquette">${esc(d ? d.name : '')}${c.type ? ` · ${esc(c.type)}` : ''}${estNouvelle(c) ? ' · nouvelle' : ''}</p>
+  const m = d ? matiere(d.subjectId) : null;
+  return `<div class="entete"><div><p class="etiquette">${esc(seance.titre)}${m ? ` · ${esc(m.name)}` : ''}${d ? ` · ${esc(d.name)}` : ''}${c.type ? ` · ${esc(c.type)}` : ''}${estNouvelle(c) ? ' · nouvelle' : ''}</p>
       <h1 tabindex="-1">Carte ${seance.i + 1} sur ${n}</h1></div><a class="btn" href="#/cartes">Arrêter</a></div>
     <div class="jauge" aria-hidden="true"><div style="width:${Math.round((seance.i / n) * 100)}%"></div></div>
     <section class="carte carte-revision">
@@ -228,18 +337,136 @@ export function pageRevision() {
            ${c.chapter || c.sourcePage ? `<p class="aide">${esc([c.chapter, c.sourcePage ? `page ${c.sourcePage}` : ''].filter(Boolean).join(' · '))}</p>` : ''}`
         : '<button class="btn voir-reponse" data-action="revision-voir">Touche pour voir la réponse</button>'}
     </section>
-    ${seance.visible ? `<div class="notes-boutons grands">${Object.entries(NOTES).map(([g, x]) => `<button class="btn ${x.classe}" data-action="revision-noter" data-g="${g}">${x.n}<small>${libelleIntervalle(c, g)}</small></button>`).join('')}</div>` : ''}`;
+    ${seance.visible ? `<div class="notes-boutons grands">${Object.entries(NOTES).map(([g, x]) => `<button class="btn ${x.classe}" data-action="revision-noter" data-g="${g}">${x.n}<small>${libelleBouton(c, g)}</small></button>`).join('')}</div>` : ''}`;
+}
+
+/* ---------- Choisir quoi réviser ---------- */
+function cartesDePortee(portee) {
+  const [t, id] = portee.split(':');
+  let decks = state.decks.filter((d) => d.kind !== 'papier');
+  if (t === 'm') decks = decks.filter((d) => sid(d) === (id || null));
+  if (t === 'f') decks = decks.filter((d) => fid(d) === id);
+  if (t === 'd') decks = decks.filter((d) => d.id === id);
+  const ids = new Set(decks.map((d) => d.id));
+  return state.cards.filter((c) => ids.has(c.deckId));
+}
+
+function libellePortee(portee) {
+  const [t, id] = portee.split(':');
+  if (t === 'm') return nomMatiere(id || null);
+  if (t === 'f') return dossier(id) ? dossier(id).name : 'Dossier';
+  if (t === 'd') return paquet(id) ? paquet(id).name : 'Paquet';
+  return 'Tous les paquets';
+}
+
+function filtrerCartes(cartes, quoi) {
+  const k = aujourdhui();
+  if (quoi === 'nouvelles') return cartes.filter(estNouvelle);
+  if (quoi === 'dues') return cartes.filter((c) => aReviser(c, k));
+  if (quoi === 'ratees') return cartes.filter((c) => c.srs && (c.srs.lastGrade === 'revoir' || c.srs.lapses > 0));
+  return cartes;
+}
+
+function preparerListe(portee, quoi, ordre, combien) {
+  let l = filtrerCartes(cartesDePortee(portee), quoi);
+  l = ordre === 'ordre' ? l.slice().sort(ordreNaturel) : melanger(l);
+  return combien === 'toutes' ? l : l.slice(0, Number(combien));
+}
+
+async function choisirRevision(portee = 'tout') {
+  const groupes = groupesMatieres();
+  const opt = (v, n, nb) => `<option value="${esc(v)}" ${v === portee ? 'selected' : ''}>${esc(n)} (${nb})</option>`;
+  const nbP = (p) => cartesDePortee(p).length;
+  let options = opt('tout', 'Tous les paquets', cartesNum().length);
+  groupes.forEach((g) => {
+    const num = g.paquets.filter((d) => d.kind !== 'papier');
+    if (!num.length) return;
+    const nomM = g.m ? g.m.name : 'Sans matière';
+    options += `<optgroup label="${esc(nomM)}">${opt(`m:${g.id || ''}`, `Toute la matière ${nomM}`, nbP(`m:${g.id || ''}`))}`;
+    g.dossiers.forEach((f) => { const n = nbP(`f:${f.id}`); if (n) options += opt(`f:${f.id}`, `Dossier ${f.name}`, n); });
+    num.forEach((d) => { options += opt(`d:${d.id}`, `Paquet ${d.name}`, nbP(`d:${d.id}`)); });
+    options += '</optgroup>';
+  });
+  const seg = (nom, liste, def) => `<div class="segments" role="radiogroup">${liste.map(([v, n]) => `<label><input type="radio" name="${nom}" value="${v}" ${v === def ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div>`;
+  const lire = (dlg) => ({
+    portee: dlg.querySelector('#r-portee').value,
+    quoi: dlg.querySelector('input[name="r-quoi"]:checked').value,
+    ordre: dlg.querySelector('input[name="r-ordre"]:checked').value,
+    combien: dlg.querySelector('input[name="r-combien"]:checked').value,
+  });
+  const majCompte = (dlg) => {
+    const o = lire(dlg);
+    const total = filtrerCartes(cartesDePortee(o.portee), o.quoi).length;
+    const n = o.combien === 'toutes' ? total : Math.min(total, Number(o.combien));
+    dlg.querySelector('#r-compte').textContent = total ? `${pluriel(n, 'carte')} dans la séance (sur ${total} possible${total > 1 ? 's' : ''}).` : 'Aucune carte ne correspond : change la sélection.';
+    dlg.querySelector('[data-choix="ok"]').disabled = !total;
+  };
+  const p = openDialog(`
+    <h2>Je choisis quoi réviser</h2>
+    <div class="champ"><label for="r-portee">Quelles cartes ?</label><select id="r-portee">${options}</select></div>
+    <div class="champ"><span class="label">Lesquelles ?</span>${seg('r-quoi', [['toutes', 'Toutes'], ['nouvelles', 'Jamais vues'], ['dues', 'À revoir'], ['ratees', 'Ratées']], 'toutes')}</div>
+    <div class="champ"><span class="label">Dans quel ordre ?</span>${seg('r-ordre', [['hasard', 'Au hasard'], ['ordre', 'Dans l’ordre']], 'hasard')}</div>
+    <div class="champ"><span class="label">Combien ?</span>${seg('r-combien', [['10', '10'], ['20', '20'], ['40', '40'], ['toutes', 'Toutes']], '20')}</div>
+    <p class="texte" id="r-compte" aria-live="polite"></p>
+    <p class="aide">Tes réponses comptent dans la méthode des J pour les cartes nouvelles ou à revoir. Une carte révisée en avance ne change de date que si tu la rates.</p>
+    <div class="actions"><button class="btn" data-choix="annuler">Annuler</button><button class="btn primaire" data-choix="ok" data-focus>C’est parti</button></div>`, {
+    ok: (dlg) => {
+      const o = lire(dlg);
+      const liste = preparerListe(o.portee, o.quoi, o.ordre, o.combien);
+      if (!liste.length) return false;
+      setTimeout(() => lancerSeance(liste, libellePortee(o.portee)), 0);
+      return true;
+    },
+  });
+  const dlg = $('#dialog');
+  dlg.onchange = () => majCompte(dlg);
+  majCompte(dlg);
+  await p;
 }
 
 /* ---------- Dialogues : paquets et cartes ---------- */
-async function editerPaquet(id = null) {
+function optionsDossiers(subjectId, choisi) {
+  const liste = state.folders.filter((f) => sid(f) === (subjectId || null));
+  return `<option value="">Aucun dossier</option>${liste.map((f) => `<option value="${f.id}" ${f.id === choisi ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}<option value="__nouveau">+ Nouveau dossier…</option>`;
+}
+
+// Crée le dossier si l'option « Nouveau dossier » est choisie. Renvoie l'id du dossier (ou null) ; '' si erreur.
+async function dossierDepuisChamps(dlg, selSel, nomSel, subjectId) {
+  const v = dlg.querySelector(selSel).value;
+  if (v !== '__nouveau') return v || null;
+  const nom = dlg.querySelector(nomSel).value.trim();
+  if (!nom) return '';
+  const existe = state.folders.find((f) => sid(f) === (subjectId || null) && sansAccent(f.name) === sansAccent(nom));
+  if (existe) return existe.id;
+  const f = { id: uid(), name: nom.slice(0, 50), subjectId: subjectId || null, order: state.folders.length, createdAt: new Date().toISOString() };
+  state.folders = [...state.folders, f];
+  await setMeta('dossiers', state.folders);
+  return f.id;
+}
+
+function brancherChoixDossier(dlg, matSel, dosSel, nomBloc) {
+  const maj = () => { const b = dlg.querySelector(nomBloc); if (b) b.hidden = dlg.querySelector(dosSel).value !== '__nouveau'; };
+  const ancien = dlg.onchange;
+  dlg.onchange = (e) => {
+    if (ancien) ancien(e);
+    if (e.target.matches(matSel)) { dlg.querySelector(dosSel).innerHTML = optionsDossiers(e.target.value, ''); maj(); }
+    if (e.target.matches(dosSel)) { maj(); if (e.target.value === '__nouveau') { const i = dlg.querySelector(`${nomBloc} input`); if (i) i.focus(); } }
+  };
+}
+
+async function editerPaquet(id = null, matiereDefaut = null) {
   const d = id ? paquet(id) : null;
   const optionsMat = [['', 'Aucune'], ...state.subjects.map((s) => [s.id, s.name])];
+  const matChoisie = d ? sid(d) || '' : (matiereDefaut || '');
   const nb = d ? state.cards.filter((c) => c.deckId === d.id).length : 0;
-  await openDialog(`
+  const promesse = openDialog(`
     <h2>${d ? 'Modifier le paquet' : 'Nouveau paquet'}</h2>
     <div class="champ"><label for="p-nom">Nom du paquet</label><input type="text" id="p-nom" maxlength="60" value="${esc(d ? d.name : '')}" placeholder="Ex. : Français – Conjugaison" autocomplete="off"></div>
-    <div class="champ"><label for="p-matiere">Matière</label><select id="p-matiere">${optionsMat.map(([v, n]) => `<option value="${esc(v)}" ${(d ? d.subjectId || '' : '') === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
+    <div class="grille-champs">
+      <div class="champ"><label for="p-matiere">Matière</label><select id="p-matiere">${optionsMat.map(([v, n]) => `<option value="${esc(v)}" ${matChoisie === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
+      <div class="champ"><label for="p-dossier">Dossier</label><select id="p-dossier">${optionsDossiers(matChoisie, d ? fid(d) : '')}</select></div>
+    </div>
+    <div class="champ" id="p-nouveau-dossier" hidden><label for="p-nom-dossier">Nom du nouveau dossier</label><input type="text" id="p-nom-dossier" maxlength="50" placeholder="Ex. : Partiel de janvier" autocomplete="off"></div>
     ${d ? `<p class="aide">Paquet ${d.kind === 'papier' ? 'papier' : 'numérique'} · ${pluriel(nb, 'carte')}</p>` : `
     <div class="champ"><span class="label" id="p-type-label">Type de paquet</span>
       <div class="segments" role="radiogroup" aria-labelledby="p-type-label">
@@ -272,8 +499,11 @@ async function editerPaquet(id = null) {
       if (state.decks.some((x) => x.id !== id && x.name.toLocaleLowerCase('fr') === nom.toLocaleLowerCase('fr'))) return err('Un paquet porte déjà ce nom.');
       const kind = d ? d.kind : ((dlg.querySelector('input[name="p-type"]:checked') || {}).value || 'numerique');
       const now = new Date().toISOString();
-      const deck = d ? { ...d, name: nom, subjectId: dlg.querySelector('#p-matiere').value || null, updatedAt: now }
-        : { id: uid(), name: nom, subjectId: dlg.querySelector('#p-matiere').value || null, kind, createdAt: now, updatedAt: now };
+      const subjectId = dlg.querySelector('#p-matiere').value || null;
+      const folderId = await dossierDepuisChamps(dlg, '#p-dossier', '#p-nom-dossier', subjectId);
+      if (folderId === '') return err('Donne un nom au nouveau dossier.');
+      const deck = d ? { ...d, name: nom, subjectId, folderId, updatedAt: now }
+        : { id: uid(), name: nom, subjectId, folderId, kind, createdAt: now, updatedAt: now };
       const ops = [{ store: 'decks', value: deck }];
       if (kind === 'papier') {
         const voulu = Math.round(Number(dlg.querySelector('#p-nombre').value));
@@ -294,6 +524,50 @@ async function editerPaquet(id = null) {
   dlg.onchange = (e) => {
     if (e.target.name === 'p-type') { const b = dlg.querySelector('#p-papier'); if (b) b.hidden = e.target.value !== 'papier'; }
   };
+  brancherChoixDossier(dlg, '#p-matiere', '#p-dossier', '#p-nouveau-dossier');
+  await promesse;
+}
+
+/* ---------- Dossiers ---------- */
+async function editerDossier(id = null, matiereDefaut = null) {
+  const f = id ? dossier(id) : null;
+  const matChoisie = f ? sid(f) || '' : (matiereDefaut || '');
+  const pq = f ? state.decks.filter((d) => fid(d) === f.id) : [];
+  await openDialog(`
+    <h2>${f ? 'Modifier le dossier' : 'Nouveau dossier'}</h2>
+    <p class="aide">Un dossier range plusieurs paquets d’une même matière (ex. : « Partiel de janvier », « Oral », « Chapitre 3 »).</p>
+    <div class="champ"><label for="f-nom">Nom du dossier</label><input type="text" id="f-nom" maxlength="50" value="${esc(f ? f.name : '')}" placeholder="Ex. : Didactique – CRPE 2027" autocomplete="off"></div>
+    <div class="champ"><label for="f-matiere">Matière</label><select id="f-matiere"><option value="">Aucune</option>${state.subjects.map((m) => `<option value="${m.id}" ${m.id === matChoisie ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
+    ${f ? `<p class="aide">${pluriel(pq.length, 'paquet')} dedans${pq.length ? ' : ils suivront le dossier si tu changes de matière' : ''}.</p>` : ''}
+    <p class="erreur" id="f-erreur" role="alert"></p>
+    <div class="actions actions-bas">
+      ${f ? `<button class="btn discret" data-choix="supprimer">${ICON.poubelle} Supprimer</button><span class="espace"></span>` : ''}
+      <button class="btn" data-choix="annuler">Annuler</button><button class="btn primaire" data-choix="ok">${f ? 'Enregistrer' : 'Créer'}</button>
+    </div>`, {
+    supprimer: async () => {
+      const ok = await confirmer(`Supprimer le dossier « ${f.name} » ?`, pq.length ? `Les ${pluriel(pq.length, 'paquet')} qu’il contient sont gardés : ils sortent simplement du dossier.` : 'Le dossier est vide.', 'Supprimer');
+      if (ok !== 'ok') return true;
+      const now = new Date().toISOString();
+      if (pq.length) await batch(pq.map((d) => ({ store: 'decks', value: { ...d, folderId: null, updatedAt: now } })));
+      await setMeta('dossiers', state.folders.filter((x) => x.id !== f.id));
+      await rafraichir(); toast('Dossier supprimé.');
+      return true;
+    },
+    ok: async (dlg) => {
+      const nom = dlg.querySelector('#f-nom').value.trim();
+      const subjectId = dlg.querySelector('#f-matiere').value || null;
+      const err = (m) => { dlg.querySelector('#f-erreur').textContent = m; return false; };
+      if (!nom) return err('Donne un nom au dossier.');
+      if (state.folders.some((x) => x.id !== id && sid(x) === subjectId && sansAccent(x.name) === sansAccent(nom))) return err('Cette matière a déjà un dossier de ce nom.');
+      const now = new Date().toISOString();
+      const nf = f ? { ...f, name: nom, subjectId } : { id: uid(), name: nom, subjectId, order: state.folders.length, createdAt: now };
+      await setMeta('dossiers', f ? state.folders.map((x) => (x.id === f.id ? nf : x)) : [...state.folders, nf]);
+      if (f && pq.length && sid(f) !== subjectId) await batch(pq.map((d) => ({ store: 'decks', value: { ...d, subjectId, updatedAt: now } })));
+      if (subjectId) state.sectionsFermees.delete(subjectId);
+      await rafraichir(); toast(f ? 'Dossier enregistré.' : 'Dossier créé.');
+      return true;
+    },
+  });
 }
 
 async function editerCarte(id = null, deckId = null) {
@@ -410,7 +684,6 @@ export function lireCSV(texte) {
   return lignes.map((l) => l.map((x) => x.trim()));
 }
 
-const sansAccent = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 
 export function analyserImport(texte) {
   const lignes = lireCSV(texte);
@@ -420,12 +693,13 @@ export function analyserImport(texte) {
   let corps = lignes;
   if (entete.includes('question')) {
     const pos = (noms) => entete.findIndex((h) => noms.includes(h));
-    idx = { paquet: pos(['paquet', 'deck']), matiere: pos(['matiere', 'discipline']), chapitre: pos(['chapitre']), type: pos(['type']),
+    idx = { paquet: pos(['paquet', 'deck']), matiere: pos(['matiere', 'discipline']), chapitre: pos(['chapitre']), type: pos(['type']), dossier: pos(['dossier']),
       question: pos(['question', 'recto']), reponse: pos(['reponse', 'verso']), page: pos(['page', 'page source', 'source']) };
     corps = lignes.slice(1);
   } else {
     const n = lignes[0].length;
-    if (n >= 7) idx = { paquet: 0, matiere: 1, chapitre: 2, type: 3, question: 4, reponse: 5, page: 6 };
+    if (n >= 8) idx = { paquet: 0, matiere: 1, chapitre: 2, type: 3, question: 4, reponse: 5, page: 6, dossier: 7 };
+    else if (n >= 7) idx = { paquet: 0, matiere: 1, chapitre: 2, type: 3, question: 4, reponse: 5, page: 6 };
     else if (n === 6) idx = { paquet: 0, matiere: 1, chapitre: 2, type: 3, question: 4, reponse: 5, page: -1 };
     else if (n === 5) idx = { paquet: 0, matiere: 1, chapitre: -1, type: 2, question: 3, reponse: 4, page: -1 };
     else if (n === 2) idx = { paquet: -1, matiere: -1, chapitre: -1, type: -1, question: 0, reponse: 1, page: -1 };
@@ -438,7 +712,7 @@ export function analyserImport(texte) {
     const q = v(l, idx.question); const r = v(l, idx.reponse);
     if (!q || !r) { ignorees++; return; }
     const type = TYPES.find((t) => sansAccent(t) === sansAccent(v(l, idx.type))) || (v(l, idx.type) ? 'Autre' : 'Définition');
-    cartes.push({ paquet: v(l, idx.paquet) || 'Import', matiere: v(l, idx.matiere), chapitre: v(l, idx.chapitre), type, question: q, reponse: r, page: v(l, idx.page) });
+    cartes.push({ paquet: v(l, idx.paquet) || 'Import', dossier: v(l, idx.dossier === undefined ? -1 : idx.dossier), matiere: v(l, idx.matiere), chapitre: v(l, idx.chapitre), type, question: q, reponse: r, page: v(l, idx.page) });
   });
   return { cartes, ignorees, erreur: cartes.length ? '' : 'Aucune carte complète (question et réponse) dans ce fichier.' };
 }
@@ -455,7 +729,7 @@ async function importerFichier(input) {
     return;
   }
   const trouverPaquet = (nom) => state.decks.find((d) => d.kind !== 'papier' && sansAccent(d.name) === sansAccent(nom));
-  const trouverMatiere = (nom) => state.subjects.find((s) => sansAccent(s.name) === sansAccent(nom));
+  const trouverMatiere = (nom) => state.subjects.find((x) => sansAccent(x.name) === sansAccent(nom));
   const parPaquet = new Map();
   let doublons = 0;
   a.cartes.forEach((c) => {
@@ -464,61 +738,125 @@ async function importerFichier(input) {
     if (!parPaquet.has(c.paquet)) parPaquet.set(c.paquet, []);
     parPaquet.get(c.paquet).push(c);
   });
-  const total = [...parPaquet.values()].reduce((s, l) => s + l.length, 0);
-  const nouvellesMatieres = [...new Set(a.cartes.map((c) => c.matiere).filter((m) => m && !trouverMatiere(m)))];
-  const choix = await openDialog(`
-    <h2>Importer ${pluriel(total, 'carte')}</h2>
-    <ul class="texte">${[...parPaquet].map(([nom, l]) => `<li><b>${esc(nom)}</b> : ${pluriel(l.length, 'carte')}${trouverPaquet(nom) ? ' (paquet existant)' : ' (nouveau paquet)'}</li>`).join('')}</ul>
-    ${nouvellesMatieres.length ? `<p class="texte">Matière${nouvellesMatieres.length > 1 ? 's' : ''} créée${nouvellesMatieres.length > 1 ? 's' : ''} : ${esc(nouvellesMatieres.join(', '))}.</p>` : ''}
+  const lots = [...parPaquet].map(([nom, liste], i) => {
+    const existant = trouverPaquet(nom);
+    const m = liste[0].matiere ? trouverMatiere(liste[0].matiere) : null;
+    const matId = existant ? sid(existant) || '' : (m ? m.id : (liste[0].matiere ? `__nouvelle:${liste[0].matiere}` : ''));
+    const dosNom = liste[0].dossier || '';
+    const dosExistant = dosNom && !matId.startsWith('__') ? state.folders.find((f) => sid(f) === (matId || null) && sansAccent(f.name) === sansAccent(dosNom)) : null;
+    return { i, nom, liste, existant, matId, dosNom, dosId: existant ? fid(existant) || '' : (dosExistant ? dosExistant.id : (dosNom ? '__nouveau' : '')) };
+  });
+  const total = lots.reduce((n, l) => n + l.liste.length, 0);
+  if (!total) { toast(doublons ? 'Toutes ces cartes sont déjà dans l’app.' : 'Rien à importer.'); return; }
+  const optsMat = (l) => {
+    const nouvelle = l.matId.startsWith('__nouvelle:') ? `<option value="${esc(l.matId)}" selected>Nouvelle matière : ${esc(l.matId.slice(11))}</option>` : '';
+    return `<option value="">Aucune</option>${nouvelle}${state.subjects.map((m) => `<option value="${m.id}" ${m.id === l.matId ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}`;
+  };
+  const lotHtml = (l) => `<li class="import-lot">
+      <label class="case"><input type="checkbox" data-lot="${l.i}" checked><span><b>${esc(l.nom)}</b> · ${pluriel(l.liste.length, 'carte')}${l.existant ? ' <span class="aide">(ajoutées au paquet existant)</span>' : ''}</span></label>
+      ${l.existant ? '' : `<div class="grille-champs">
+        <div class="champ"><label for="im-mat-${l.i}">Matière</label><select id="im-mat-${l.i}" class="im-mat" data-i="${l.i}">${optsMat(l)}</select></div>
+        <div class="champ"><label for="im-dos-${l.i}">Dossier</label><select id="im-dos-${l.i}" class="im-dos" data-i="${l.i}">${optionsDossiers(l.matId.startsWith('__') ? '__aucun' : l.matId, l.dosId)}</select></div>
+      </div>
+      <div class="champ" id="im-bloc-${l.i}" ${l.dosId === '__nouveau' ? '' : 'hidden'}><label for="im-nom-${l.i}">Nom du nouveau dossier</label><input type="text" id="im-nom-${l.i}" maxlength="50" value="${esc(l.dosNom)}" autocomplete="off"></div>`}
+    </li>`;
+  let importees = [];
+  const promesse = openDialog(`
+    <h2>Importer des flashcards</h2>
+    <p class="texte">Coche les paquets à importer et choisis où les ranger.</p>
+    <ul class="import-lots">${lots.map(lotHtml).join('')}</ul>
     ${doublons ? `<p class="aide">${pluriel(doublons, 'carte')} déjà présente${doublons > 1 ? 's' : ''} ignorée${doublons > 1 ? 's' : ''}.</p>` : ''}
     ${a.ignorees ? `<p class="aide">${pluriel(a.ignorees, 'ligne')} incomplète${a.ignorees > 1 ? 's' : ''} ignorée${a.ignorees > 1 ? 's' : ''}.</p>` : ''}
-    <p class="aide">Les nouvelles cartes entrent dans ton plan de révision : l’app les répartit jusqu’au ${esc(dateMoyenne(state.settings.finApprentissage))}.</p>
-    <div class="actions"><button class="btn" data-choix="annuler">Annuler</button><button class="btn primaire" data-choix="ok" data-focus ${total ? '' : 'disabled'}>Importer</button></div>`);
-  if (choix !== 'ok' || !total) return;
-  const now = new Date().toISOString();
-  const ops = [];
-  const matieresCrees = new Map();
-  let ordre = state.subjects.length ? Math.max(...state.subjects.map((s) => s.order)) + 1 : 0;
-  const idMatiere = (nom) => {
-    if (!nom) return null;
-    const m = trouverMatiere(nom);
-    if (m) return m.id;
-    if (!matieresCrees.has(sansAccent(nom))) {
-      const libre = PALETTE.find((p) => !state.subjects.some((s) => s.color === p.c) && ![...matieresCrees.values()].some((x) => x.color === p.c)) || PALETTE[matieresCrees.size % PALETTE.length];
-      const s = { id: uid(), name: nom, color: libre.c, order: ordre++, createdAt: now, updatedAt: now };
-      matieresCrees.set(sansAccent(nom), s);
-      ops.push({ store: 'subjects', value: s });
+    <p class="erreur" id="im-erreur" role="alert"></p>
+    <div class="actions"><button class="btn" data-choix="annuler">Annuler</button><button class="btn primaire" data-choix="ok" data-focus>Importer</button></div>`, {
+    ok: async (dlg) => {
+      const choisis = lots.filter((l) => dlg.querySelector(`input[data-lot="${l.i}"]`).checked);
+      const err = (m) => { dlg.querySelector('#im-erreur').textContent = m; return false; };
+      if (!choisis.length) return err('Coche au moins un paquet.');
+      const now = new Date().toISOString();
+      const ops = [];
+      let ordre = state.subjects.length ? Math.max(...state.subjects.map((x) => x.order)) + 1 : 0;
+      const matieresCrees = new Map();
+      for (const l of choisis) {
+        if (l.existant) continue;
+        const v = dlg.querySelector(`#im-mat-${l.i}`).value;
+        if (v.startsWith('__nouvelle:')) {
+          const nom = v.slice(11);
+          if (!matieresCrees.has(sansAccent(nom))) {
+            const libre = PALETTE.find((p) => !state.subjects.some((x) => x.color === p.c) && ![...matieresCrees.values()].some((x) => x.color === p.c)) || PALETTE[matieresCrees.size % PALETTE.length];
+            const m = { id: uid(), name: nom, color: libre.c, order: ordre++, createdAt: now, updatedAt: now };
+            matieresCrees.set(sansAccent(nom), m);
+            ops.push({ store: 'subjects', value: m });
+          }
+          l.subjectId = matieresCrees.get(sansAccent(nom)).id;
+        } else l.subjectId = v || null;
+        const dv = dlg.querySelector(`#im-dos-${l.i}`).value;
+        if (dv === '__nouveau' && !dlg.querySelector(`#im-nom-${l.i}`).value.trim()) return err(`Donne un nom au nouveau dossier de « ${l.nom} ».`);
+      }
+      for (const l of choisis) {
+        if (l.existant) continue;
+        l.folderId = await dossierDepuisChamps(dlg, `#im-dos-${l.i}`, `#im-nom-${l.i}`, l.subjectId) || null;
+      }
+      choisis.forEach((l, n) => {
+        let d = l.existant;
+        if (!d) {
+          d = { id: uid(), name: l.nom, subjectId: l.subjectId, folderId: l.folderId, kind: 'numerique', createdAt: new Date(Date.now() + n).toISOString(), updatedAt: now };
+          ops.push({ store: 'decks', value: d });
+        }
+        l.liste.forEach((c, i) => {
+          const carte = { id: uid(), deckId: d.id, question: c.question, answer: c.reponse, type: c.type, chapter: c.chapitre, sourcePage: c.page,
+            srs: null, createdAt: new Date(Date.now() + importees.length + i).toISOString(), updatedAt: now };
+          ops.push({ store: 'cards', value: carte });
+        });
+        importees = importees.concat(ops.filter((o) => o.store === 'cards' && o.value.deckId === d.id).map((o) => o.value.id));
+      });
+      importees = [...new Set(importees)];
+      await batch(ops);
+      choisis.forEach((l) => { if (l.subjectId) state.sectionsFermees.delete(l.subjectId); });
+      return true;
+    },
+  }, 'dialog-large');
+  const dlgEl = $('#dialog');
+  dlgEl.onchange = (e) => {
+    const i = e.target.dataset.i;
+    if (e.target.classList.contains('im-mat')) {
+      const v = e.target.value;
+      dlgEl.querySelector(`#im-dos-${i}`).innerHTML = optionsDossiers(v.startsWith('__') ? '__aucun' : v, '');
+      dlgEl.querySelector(`#im-bloc-${i}`).hidden = true;
     }
-    return matieresCrees.get(sansAccent(nom)).id;
+    if (e.target.classList.contains('im-dos')) {
+      const b = dlgEl.querySelector(`#im-bloc-${i}`);
+      b.hidden = e.target.value !== '__nouveau';
+      if (!b.hidden) b.querySelector('input').focus();
+    }
   };
-  [...parPaquet].forEach(([nom, liste]) => {
-    let d = trouverPaquet(nom);
-    if (!d) {
-      d = { id: uid(), name: nom, subjectId: idMatiere(liste[0].matiere), kind: 'numerique', createdAt: now, updatedAt: now };
-      ops.push({ store: 'decks', value: d });
-    }
-    liste.forEach((c, i) => ops.push({ store: 'cards', value: {
-      id: uid(), deckId: d.id, question: c.question, answer: c.reponse, type: c.type, chapter: c.chapitre, sourcePage: c.page,
-      srs: null, createdAt: new Date(Date.now() + i).toISOString(), updatedAt: now,
-    } }));
-  });
-  await batch(ops);
+  const choix = await promesse;
+  if (choix !== 'ok') return;
   await rafraichir();
-  toast(`${pluriel(total, 'carte importée', 'cartes importées')}.`);
+  const n = importees.length;
+  const suite = await openDialog(`<h2>${pluriel(n, 'carte importée', 'cartes importées')}</h2>
+    <p class="texte">Tu les retrouves dans leur matière. Tu veux les réviser tout de suite ?</p>
+    <div class="actions"><button class="btn" data-choix="annuler">Plus tard</button><button class="btn" data-choix="ordre">Dans l’ordre</button><button class="btn primaire" data-choix="hasard" data-focus>${ICON.melange} Au hasard</button></div>`);
+  if (suite === 'hasard' || suite === 'ordre') {
+    const ids = new Set(importees);
+    const cartes = state.cards.filter((c) => ids.has(c.id));
+    lancerSeance(suite === 'hasard' ? melanger(cartes) : cartes.sort(ordreNaturel), 'Cartes importées');
+  }
 }
 
 export function aideFormat() {
   return `<p class="aide">Format attendu : un fichier .csv, une ligne par carte, colonnes séparées par des points-virgules :<br>
-    <code>paquet;matière;chapitre;type;question;réponse;page</code><br>Types : ${TYPES.join(', ')}.</p>`;
+    <code>paquet;matière;chapitre;type;question;réponse;page;dossier</code><br>La colonne dossier est facultative. Types : ${TYPES.join(', ')}.</p>`;
 }
 
 export function consigneClaude(sujet = '') {
   return `Crée des flashcards de révision pour le CRPE${sujet ? ` sur : ${sujet}` : ' à partir du cours joint'}.
 Règles : une seule idée par carte, question précise, réponse courte (2-3 phrases maximum), pas de paragraphe recopié.
 Donne-moi le résultat dans un fichier .csv à télécharger, encodé en UTF-8, avec exactement cette première ligne :
-paquet;matière;chapitre;type;question;réponse;page
+paquet;matière;chapitre;type;question;réponse;page;dossier
 Puis une ligne par carte, colonnes séparées par des points-virgules. Mets entre guillemets un texte qui contient un point-virgule.
-Le type est l'un de : ${TYPES.join(', ')}. La page est la page du cours d'où vient la réponse (vide si inconnue).`;
+Le type est l'un de : ${TYPES.join(', ')}. La page est la page du cours d'où vient la réponse (vide si inconnue). Le dossier peut rester vide.
+Matières possibles : ${state.subjects.map((m) => m.name).join(', ')}.`;
 }
 
 /* ---------- Page Plan de révision ---------- */
@@ -592,8 +930,19 @@ async function enregistrerPlan(f) {
 
 /* ---------- Actions ---------- */
 export const actionsCartes = {
-  'paquet-nouveau': () => editerPaquet(),
+  'paquet-nouveau': (el) => editerPaquet(null, el.dataset.matiere || null),
   'paquet-modifier': (el) => editerPaquet(el.dataset.id),
+  'dossier-nouveau': (el) => editerDossier(null, el.dataset.matiere || null),
+  'dossier-modifier': (el) => editerDossier(el.dataset.id),
+  'reviser-choix': () => choisirRevision(),
+  'reviser-hasard': () => lancerSeance(melanger(cartesNum()).slice(0, 20), 'Au hasard'),
+  'reviser-matiere': (el) => lancerSeance(melanger(cartesDePortee(`m:${el.dataset.id || ''}`)), nomMatiere(el.dataset.id || null)),
+  'reviser-dossier': (el) => lancerSeance(melanger(cartesDePortee(`f:${el.dataset.id}`)), libellePortee(`f:${el.dataset.id}`)),
+  'reviser-paquet': (el) => lancerSeance(cartesDePortee(`d:${el.dataset.id}`).sort(ordreNaturel), libellePortee(`d:${el.dataset.id}`)),
+  'reviser-ratees': () => {
+    const ids = new Set(seance ? seance.ratees : []);
+    lancerSeance(melanger(state.cards.filter((c) => ids.has(c.id))), 'Cartes ratées');
+  },
   'carte-nouvelle': (el) => editerCarte(null, el.dataset.deck),
   'carte-modifier': (el) => editerCarte(el.dataset.id),
   'papier-noter': (el) => noterPapier(el.dataset.id),
@@ -617,8 +966,9 @@ export const actionsCartes = {
   'revision-noter': async (el) => {
     const c = state.cards.find((x) => x.id === seance.ids[seance.i]);
     if (!c) return;
-    await enregistrerNotes([{ carte: c, g: el.dataset.g }]);
+    if (compteDansJ(c, el.dataset.g)) await enregistrerNotes([{ carte: c, g: el.dataset.g }]);
     seance.bilan[el.dataset.g] += 1;
+    if (el.dataset.g === 'revoir' && !seance.ratees.includes(c.id)) seance.ratees.push(c.id);
     seance.i += 1; seance.visible = false;
     await rafraichir();
     const h = document.querySelector('h1'); if (h) h.focus();
@@ -636,6 +986,12 @@ export function brancherEvenementsCartes(appEl) {
     if (e.target.id === 'import-cartes') importerFichier(e.target).catch((err) => { console.error(err); toast(`Problème : ${err.message}.`); });
     if (e.target.id === 'filtre-paquet') { state.paquetFiltre = e.target.value; state.limiteCartes = 60; hooks.render(); }
   });
+  // Mémorise les matières repliées (l'événement toggle ne remonte pas : écoute en capture).
+  appEl.addEventListener('toggle', (e) => {
+    const cle = e.target.dataset && e.target.dataset.section;
+    if (!cle) return;
+    if (e.target.open) state.sectionsFermees.delete(cle); else state.sectionsFermees.add(cle);
+  }, true);
   appEl.addEventListener('submit', (e) => {
     if (e.target.id !== 'form-plan') return;
     e.preventDefault();
@@ -643,4 +999,7 @@ export function brancherEvenementsCartes(appEl) {
   });
 }
 
-export function nouvelleSeance() { preparerSeance(); }
+export function nouvelleSeance() {
+  if (seanceEnAttente) { seanceEnAttente = false; return; }
+  preparerSeance();
+}

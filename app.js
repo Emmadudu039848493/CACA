@@ -2,7 +2,7 @@
 import { openDB, getAll, get, put, putMany, remove, getMeta, setMeta, saveTaskWithFiles, deleteTaskWithFiles } from './db.js';
 import { buildBackupFile, verifyBackupFile, restoreVerified, saveFile } from './backup.js';
 import {
-  APP_VERSION, LOT, PALETTE, COULEURS_TACHE, PRIORITES, REGLAGES_DEFAUT, state, hooks, $, esc, uid, pad, cle, deCle,
+  APP_VERSION, LOT, PALETTE, MATIERES_DEFAUT, sansAccent, COULEURS_TACHE, PRIORITES, REGLAGES_DEFAUT, state, hooks, $, esc, uid, pad, cle, deCle,
   aujourdhui, cleValide, dateLongue, dateCourte, moisLong, heure, quand, joursDepuis, mo, duree, dureeSec, encreSur, pluriel,
   toast, securise, openDialog, confirmer, ICON, nuancier, couleurChoisie, matiere, ecartJours, dateMoyenne,
 } from './commun.js';
@@ -30,6 +30,7 @@ async function chargerDonnees() {
     ['subjects', 'tasks', 'sessions', 'decks', 'cards', 'reviews', 'notes'].map((s) => getAll(s)),
   );
   state.subjects = subjects.sort((a, b) => a.order - b.order);
+  state.folders = ((await getMeta('dossiers')) || []).slice().sort((a, b) => (a.order - b.order) || a.name.localeCompare(b.name, 'fr'));
   state.tasks = tasks;
   state.sessions = sessions;
   state.decks = decks.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -42,6 +43,19 @@ async function chargerDonnees() {
   state.lastBackupAt = await getMeta('lastBackupAt');
   state.lastFullBackupAt = await getMeta('lastFullBackupAt');
   state.lastRestoreAt = await getMeta('lastRestoreAt');
+}
+
+// Ajoute une seule fois les matières de départ qui manquent (aucune n'est remplacée ni dupliquée).
+async function semerMatieres() {
+  if (await getMeta('matieresDefaut13')) return;
+  const existantes = await getAll('subjects');
+  const now = new Date().toISOString();
+  let order = existantes.length ? Math.max(...existantes.map((x) => x.order)) + 1 : 0;
+  const nouvelles = MATIERES_DEFAUT
+    .filter(([nom]) => !existantes.some((x) => sansAccent(x.name) === sansAccent(nom)))
+    .map(([nom, couleur]) => ({ id: uid(), name: nom, color: couleur, order: order++, createdAt: now, updatedAt: now }));
+  if (nouvelles.length) await putMany('subjects', nouvelles);
+  await setMeta('matieresDefaut13', now);
 }
 
 async function verifierStockage() {
@@ -135,6 +149,7 @@ async function supprimerMatiere(id) {
   if (liees.length) await putMany('tasks', liees.map((t) => ({ ...t, subjectId: null, updatedAt: now })));
   const paquets = state.decks.filter((d) => d.subjectId === id);
   if (paquets.length) await putMany('decks', paquets.map((d) => ({ ...d, subjectId: null, updatedAt: now })));
+  if (state.folders.some((f) => f.subjectId === id)) await setMeta('dossiers', state.folders.map((f) => (f.subjectId === id ? { ...f, subjectId: null } : f)));
   await remove('subjects', id);
   await chargerDonnees(); render(); toast('Matière supprimée.');
 }
@@ -892,6 +907,7 @@ async function demarrer() {
       await setMeta('installedAt', new Date().toISOString());
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     }
+    await semerMatieres();
     await chargerDonnees();
   } catch (err) {
     console.error(err);

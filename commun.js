@@ -1,10 +1,18 @@
 // Outils partagés par tous les écrans de l'app.
-export const APP_VERSION = '1.2.0';
-export const LOT = 'version 1 complète';
+export const APP_VERSION = '1.3.0';
+export const LOT = 'version 1.3 : matières prêtes, dossiers, révision libre';
 
 export const PALETTE = [
   { c: '#3F6FB5', n: 'Bleu' }, { c: '#C2527A', n: 'Rose' }, { c: '#C77A2E', n: 'Orange' }, { c: '#8A5BB0', n: 'Mauve' },
   { c: '#2F9A6A', n: 'Vert' }, { c: '#A85A74', n: 'Rose poudré' }, { c: '#5E7F99', n: 'Bleu gris' }, { c: '#8C6A4F', n: 'Brun' },
+  { c: '#B5476B', n: 'Framboise' }, { c: '#4E8F8C', n: 'Sarcelle' }, { c: '#6A6FB8', n: 'Lavande' }, { c: '#9A8A3A', n: 'Olive' },
+];
+
+// Matières créées automatiquement au premier lancement de la version 1.3 (seulement celles qui manquent).
+export const MATIERES_DEFAUT = [
+  ['Mathématiques', '#3F6FB5'], ['Français', '#C2527A'], ['Physique-chimie', '#C77A2E'], ['SVT', '#2F9A6A'],
+  ['Technologie', '#5E7F99'], ['Sciences didactiques', '#4E8F8C'], ['Maths didactiques', '#6A6FB8'], ['Français didactique', '#B5476B'],
+  ['CSE', '#8C6A4F'], ['EPS', '#9A8A3A'], ['Mémoire', '#8A5BB0'], ['Portfolio', '#A85A74'],
 ];
 export const COULEURS_TACHE = [
   { c: '#F6DDE4', n: 'Rose' }, { c: '#EBDDF1', n: 'Mauve' }, { c: '#F2ECE4', n: 'Beige' },
@@ -25,13 +33,13 @@ export const REGLAGES_DEFAUT = {
 
 export const state = {
   route: 'accueil', param: null,
-  subjects: [], tasks: [], sessions: [], decks: [], cards: [], reviews: [], notes: [],
+  subjects: [], folders: [], tasks: [], sessions: [], decks: [], cards: [], reviews: [], notes: [],
   chrono: null,
   settings: structuredCloneSafe(REGLAGES_DEFAUT),
   lastBackupAt: null, lastFullBackupAt: null, lastRestoreAt: null,
   persisted: null, estimate: null, standalone: false,
   reg: null, updateReady: false, fatal: null, formError: '',
-  vueHeures: 'semaine', filtreCartes: 'jour', paquetFiltre: '', cartesOuvertes: new Set(), limiteCartes: 60,
+  vueHeures: 'semaine', filtreCartes: 'jour', paquetFiltre: '', cartesOuvertes: new Set(), limiteCartes: 60, sectionsFermees: new Set(),
 };
 
 function structuredCloneSafe(o) { return JSON.parse(JSON.stringify(o)); }
@@ -184,6 +192,9 @@ export const ICON = {
   bulle: svg('<path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/><path d="M9 11h6M9 14h4"/>'),
   calculatrice: svg('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/>'),
   import: svg('<path d="M12 4v11M7 10l5 5 5-5"/><path d="M5 20h14"/>'),
+  dossier: svg('<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>'),
+  melange: svg('<path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>'),
+  revision: svg('<path d="M4 12a8 8 0 0113.7-5.7L20 8"/><path d="M20 3v5h-5"/><path d="M20 12a8 8 0 01-13.7 5.7L4 16"/><path d="M4 21v-5h5"/>'),
 };
 
 /* ---------- Couleurs ---------- */
@@ -202,5 +213,7 @@ export function couleurChoisie(racine, nomGroupe, palette = PALETTE) {
   if (coche.value === 'perso') return racine.querySelector(`[data-perso="${nomGroupe}"]`).value.toUpperCase();
   return coche.value;
 }
+
+export const sansAccent = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
 export const matiere = (id) => state.subjects.find((s) => s.id === id) || null;
