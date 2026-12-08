@@ -6,6 +6,9 @@ Application personnelle d'organisation, installée sur iPad depuis Safari (appli
 - Fonctionne hors ligne une fois installée.
 - Sauvegarde : fichier `.json` vérifié par empreinte SHA-256, à ranger dans l'app Fichiers.
 
+## Version 1.3.2 — toutes les matières sur l'accueil
+Sur l'accueil, toutes les matières l'une sous l'autre avec leur compteur d'heures (jour, semaine ou mois) et une bande de répartition qui montre côte à côte les matières travaillées.
+
 ## Version 1.3.1 — heures sur l'accueil
 Carte « Heures travaillées » en haut de l'accueil : total du jour, total de la semaine ou du mois, et détail par matière.
 

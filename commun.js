@@ -1,5 +1,5 @@
 // Outils partagés par tous les écrans de l'app.
-export const APP_VERSION = '1.3.1';
+export const APP_VERSION = '1.3.2';
 export const LOT = 'version 1.3 : matières prêtes, dossiers, révision libre';
 
 export const PALETTE = [
@@ -39,7 +39,7 @@ export const state = {
   lastBackupAt: null, lastFullBackupAt: null, lastRestoreAt: null,
   persisted: null, estimate: null, standalone: false,
   reg: null, updateReady: false, fatal: null, formError: '',
-  vueHeures: 'semaine', filtreCartes: 'jour', paquetFiltre: '', cartesOuvertes: new Set(), limiteCartes: 60, sectionsFermees: new Set(),
+  vueHeures: 'semaine', vueHeuresAccueil: 'semaine', filtreCartes: 'jour', paquetFiltre: '', cartesOuvertes: new Set(), limiteCartes: 60, sectionsFermees: new Set(),
 };
 
 function structuredCloneSafe(o) { return JSON.parse(JSON.stringify(o)); }

@@ -7,7 +7,7 @@ import {
   toast, securise, openDialog, confirmer, ICON, nuancier, couleurChoisie, matiere, ecartJours, dateMoyenne,
 } from './commun.js';
 import {
-  barreChrono, demarrerTic, actionsChrono, carteHeures, tempsTache, htmlSeances, supprimerSeance, brancherRendu,
+  barreChrono, demarrerTic, actionsChrono, carteHeures, carteHeuresAccueil, tempsTache, htmlSeances, supprimerSeance, brancherRendu,
 } from './chrono.js';
 import { pageCartes, pageRevision, pagePlan, actionsCartes, brancherEvenementsCartes, nouvelleSeance, aFaireAujourdhui } from './cartes.js';
 import { actionsOutils, nombreBulle, sauvegardeDuJour, completeConseillee } from './outils.js';
@@ -564,7 +564,7 @@ function pageAccueil() {
     <div class="entete"><div><h1 tabindex="-1">Bonjour</h1><p class="sous-titre">${esc(dateLongue())}${j >= 0 ? ` · <b>J-${j}</b> avant les écrits` : ''}</p></div>
       <button class="btn primaire" data-action="nouvelle-tache">${ICON.plus} Tâche</button></div>
     <div class="grille">
-      ${carteHeures(new Date(), { accueil: true })}
+      ${carteHeuresAccueil()}
       <section class="carte" aria-labelledby="titre-jour">
         <span class="etiquette">Aujourd’hui</span>
         <h2 id="titre-jour">${duJour.length ? `${faites} tâche${faites > 1 ? 's' : ''} sur ${duJour.length} terminée${faites > 1 ? 's' : ''}` : 'Rien de prévu'}</h2>
@@ -581,12 +581,6 @@ function pageAccueil() {
         <div class="actions">${cartes.numeriques.length ? '<a class="btn mauve" href="#/revision">Réviser</a>' : ''}<a class="btn" href="#/cartes">Mes flashcards</a></div>
       </section>
       ${carteSauvegarde()}
-      <section class="carte" aria-labelledby="titre-mat">
-        <span class="etiquette">Mes matières</span>
-        <h2 id="titre-mat">${m.length ? pluriel(m.length, 'matière') : 'Aucune matière'}</h2>
-        ${m.length ? `<div class="puces">${m.map((s) => `<span class="puce"><span class="point" style="background:${esc(s.color)}"></span>${esc(s.name)}</span>`).join('')}</div>` : '<p class="texte">Crée tes matières : elles serviront partout dans l’app.</p>'}
-        <div class="actions"><a class="btn" href="#/matieres">${m.length ? 'Gérer les matières' : 'Créer mes matières'}</a></div>
-      </section>
     </div>`;
 }
 

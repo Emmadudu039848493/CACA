@@ -257,6 +257,50 @@ export function carteHeures(moisBase, { accueil = false } = {}) {
   </section>`;
 }
 
+// Accueil : toutes les matières l'une sous l'autre avec leur compteur, et une bande qui montre la répartition.
+export function carteHeuresAccueil() {
+  const vue = ['jour', 'semaine', 'mois'].includes(state.vueHeuresAccueil) ? state.vueHeuresAccueil : 'semaine';
+  const k = aujourdhui();
+  const d = deCle(k);
+  let debut = k; let fin = k; let libelle = 'Aujourd’hui';
+  if (vue === 'semaine') { [debut, fin] = bornesSemaine(); libelle = 'Cette semaine'; }
+  if (vue === 'mois') {
+    debut = cle(new Date(d.getFullYear(), d.getMonth(), 1)); fin = cle(new Date(d.getFullYear(), d.getMonth() + 1, 0));
+    libelle = d.toLocaleDateString('fr-FR', { month: 'long' }); libelle = libelle.charAt(0).toUpperCase() + libelle.slice(1);
+  }
+  const parMatiere = new Map();
+  state.sessions.filter((x) => x.date >= debut && x.date <= fin).forEach((x) => {
+    const id = matiere(x.subjectId) ? x.subjectId : '';
+    parMatiere.set(id, (parMatiere.get(id) || 0) + x.seconds);
+  });
+  const lignes = state.subjects.map((m) => ({ nom: m.name, couleur: m.color, sec: parMatiere.get(m.id) || 0 }));
+  if (parMatiere.has('')) lignes.push({ nom: 'Sans matière', couleur: '#A79EA6', sec: parMatiere.get('') });
+  const total = lignes.reduce((t, l) => t + l.sec, 0);
+  const max = Math.max(1, ...lignes.map((l) => l.sec));
+  const travaillees = lignes.filter((l) => l.sec > 0);
+  const duJour = state.sessions.filter((x) => x.date === k).reduce((t, x) => t + x.seconds, 0);
+  return `<section class="carte carte-heures pleine-largeur" aria-labelledby="titre-heures">
+    <div class="carte-tete">
+      <div class="titre-heures"><h2 id="titre-heures">Heures travaillées</h2><span class="aide">${esc(libelle)} : <b>${dureeSec(total)}</b>${vue !== 'jour' ? ` · aujourd’hui : <b>${dureeSec(duJour)}</b>` : ''}</span></div>
+      <div class="segments petit" role="group" aria-label="Période">
+        ${[['jour', 'Jour'], ['semaine', 'Semaine'], ['mois', 'Mois']].map(([v, n]) => `<button data-action="heures-accueil" data-vue="${v}" aria-pressed="${vue === v}">${n}</button>`).join('')}
+      </div>
+    </div>
+    <div class="bande-generale" role="img" aria-label="${esc(travaillees.length ? `Répartition : ${travaillees.map((l) => `${l.nom} ${Math.round((l.sec / total) * 100)} %`).join(', ')}` : 'Aucune heure sur cette période')}">
+      ${travaillees.length ? travaillees.map((l) => `<span class="bande-part" style="flex:${l.sec} 1 0;background:${esc(l.couleur)}" title="${esc(l.nom)} : ${dureeSec(l.sec)} (${Math.round((l.sec / total) * 100)} %)"></span>`).join('') : '<span class="bande-vide">Pas encore de temps enregistré</span>'}
+    </div>
+    ${travaillees.length ? `<div class="bande-legende" aria-hidden="true">${travaillees.map((l) => `<span><span class="point" style="background:${esc(l.couleur)}"></span>${esc(l.nom)} ${Math.round((l.sec / total) * 100)} %</span>`).join('')}</div>` : ''}
+    <ul class="heures-matieres">${lignes.map((l) => `
+      <li class="${l.sec ? '' : 'zero'}">
+        <span class="point" style="background:${esc(l.couleur)}" aria-hidden="true"></span>
+        <span class="barre-nom">${esc(l.nom)}</span>
+        <span class="barre-piste"><span class="barre" style="width:${l.sec ? Math.max(2, Math.round((l.sec / max) * 100)) : 0}%;background:${esc(l.couleur)}"></span></span>
+        <span class="barre-val">${l.sec ? dureeSec(l.sec) : '0 min'}</span>
+      </li>`).join('')}</ul>
+    <div class="actions"><a class="btn petit" href="#/matieres">Gérer les matières</a></div>
+  </section>`;
+}
+
 export function htmlSeances(taskId) {
   const liste = state.sessions.filter((s) => s.taskId === taskId).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   if (!liste.length) return '<p class="aide">Aucune séance chronométrée.</p>';
@@ -277,5 +321,6 @@ export const actionsChrono = {
   'chrono-terminer': () => terminerChrono(),
   'heures-semaine': () => { state.vueHeures = 'semaine'; hooksRender(); },
   'heures-mois': () => { state.vueHeures = 'mois'; hooksRender(); },
+  'heures-accueil': (el) => { state.vueHeuresAccueil = el.dataset.vue; hooksRender(); },
 };
 
