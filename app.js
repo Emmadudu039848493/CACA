@@ -1,163 +1,46 @@
-// caca — lot 2 : tâches et calendrier (en plus du socle du lot 1).
+// caca — version 1 complète : socle, tâches, calendrier, chronomètres, flashcards, pense-bête.
 import { openDB, getAll, get, put, putMany, remove, getMeta, setMeta, saveTaskWithFiles, deleteTaskWithFiles } from './db.js';
-import { buildBackup, backupToFile, verifyBackup, restoreBackup, saveFile } from './backup.js';
+import { buildBackupFile, verifyBackupFile, restoreVerified, saveFile } from './backup.js';
+import {
+  APP_VERSION, LOT, PALETTE, COULEURS_TACHE, PRIORITES, REGLAGES_DEFAUT, state, hooks, $, esc, uid, pad, cle, deCle,
+  aujourdhui, cleValide, dateLongue, dateCourte, moisLong, heure, quand, joursDepuis, mo, duree, dureeSec, encreSur, pluriel,
+  toast, securise, openDialog, confirmer, ICON, nuancier, couleurChoisie, matiere, ecartJours, dateMoyenne,
+} from './commun.js';
+import {
+  barreChrono, demarrerTic, actionsChrono, carteHeures, tempsTache, htmlSeances, supprimerSeance, brancherRendu,
+} from './chrono.js';
+import { pageCartes, pageRevision, pagePlan, actionsCartes, brancherEvenementsCartes, nouvelleSeance, aFaireAujourdhui } from './cartes.js';
+import { actionsOutils, nombreBulle, sauvegardeDuJour, completeConseillee } from './outils.js';
 
-export const APP_VERSION = '1.1.0';
-const LOT = 'lot 2';
 const MAX_FICHIER = 25 * 1048576;
-
-const PALETTE = [
-  { c: '#3F6FB5', n: 'Bleu' }, { c: '#C2527A', n: 'Rose' }, { c: '#C77A2E', n: 'Orange' }, { c: '#8A5BB0', n: 'Mauve' },
-  { c: '#2F9A6A', n: 'Vert' }, { c: '#A85A74', n: 'Rose poudré' }, { c: '#5E7F99', n: 'Bleu gris' }, { c: '#8C6A4F', n: 'Brun' },
-];
-const COULEURS_TACHE = [
-  { c: '#F6DDE4', n: 'Rose' }, { c: '#EBDDF1', n: 'Mauve' }, { c: '#F2ECE4', n: 'Beige' },
-  { c: '#FBE3D3', n: 'Pêche' }, { c: '#DDEFE8', n: 'Vert d’eau' }, { c: '#DCE8F6', n: 'Bleu ciel' },
-];
-const PRIORITES = {
-  urgente: { n: 'Urgente', c: '#8E2F45', ordre: 0 },
-  importante: { n: 'Importante', c: '#5E3A73', ordre: 1 },
-  normale: { n: 'Normale', c: '#6F6670', ordre: 2 },
-};
 const DUREES = [0, 15, 25, 30, 45, 60, 90, 120, 150, 180, 240];
 
+// Menu principal (Matières est rangé dans Réglages ; Révision et Journée dépendent d'autres pages).
 const ROUTES = {
-  accueil: 'Accueil', calendrier: 'Calendrier', taches: 'Tâches', matieres: 'Matières', sauvegarde: 'Sauvegarde', apropos: 'À propos',
+  accueil: 'Accueil', calendrier: 'Calendrier', taches: 'Tâches', cartes: 'Flashcards', plan: 'Plan', sauvegarde: 'Sauvegarde', reglages: 'Réglages',
 };
+const ROUTES_CACHEES = { jour: 'calendrier', revision: 'cartes', matieres: 'reglages' };
+const TITRES = { jour: 'Journée', revision: 'Révision', matieres: 'Matières' };
 
-const state = {
-  route: 'accueil', param: null,
-  subjects: [], tasks: [],
-  lastBackupAt: null, lastRestoreAt: null,
-  persisted: null, estimate: null, standalone: false,
-  reg: null, updateReady: false, fatal: null, formError: '',
-};
-
-const $ = (sel) => document.querySelector(sel);
 const appEl = $('#app');
-
-/* ---------- Outils ---------- */
-function esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
-}
-function uid() {
-  if (self.crypto && crypto.randomUUID) return crypto.randomUUID();
-  return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
-}
-const pad = (n) => String(n).padStart(2, '0');
-const cle = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const deCle = (k) => { const [y, m, j] = k.split('-').map(Number); return new Date(y, m - 1, j); };
-const aujourdhui = () => cle(new Date());
-const cleValide = (k) => /^\d{4}-\d{2}-\d{2}$/.test(k || '') && !Number.isNaN(deCle(k).getTime());
-const dateLongue = (d = new Date()) => d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-const dateCourte = (k) => deCle(k).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
-const moisLong = (d) => { const t = d.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }); return t.charAt(0).toUpperCase() + t.slice(1); };
-const heure = (d) => d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-function quand(iso) {
-  if (!iso) return 'jamais';
-  const d = new Date(iso);
-  return `${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })} à ${heure(d)}`;
-}
-function memeJour(a, b) { return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate(); }
-function sauvegardeDuJour() { return !!state.lastBackupAt && memeJour(new Date(state.lastBackupAt), new Date()); }
-function joursDepuis(iso) {
-  if (!iso) return null;
-  const a = new Date(iso); a.setHours(0, 0, 0, 0);
-  const b = new Date(); b.setHours(0, 0, 0, 0);
-  return Math.round((b - a) / 86400000);
-}
-function texteDerniere() {
-  const j = joursDepuis(state.lastBackupAt);
-  if (j === null) return 'Aucune sauvegarde pour l’instant.';
-  if (j === 0) return `Dernière sauvegarde aujourd’hui à ${heure(new Date(state.lastBackupAt))}.`;
-  if (j === 1) return 'Dernière sauvegarde hier.';
-  return `Dernière sauvegarde il y a ${j} jours.`;
-}
-function mo(bytes) {
-  if (bytes < 1048576) return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
-  return `${(bytes / 1048576).toFixed(bytes < 10485760 ? 1 : 0).replace('.', ',')} Mo`;
-}
-function duree(min) {
-  if (!min) return '';
-  const h = Math.floor(min / 60); const m = min % 60;
-  return h ? `${h} h${m ? ` ${pad(m)}` : ''}` : `${m} min`;
-}
-// Texte foncé ou blanc selon la couleur de fond choisie.
-function encreSur(hex) {
-  const v = (hex || '#FFFFFF').replace('#', '');
-  const [r, g, b] = [0, 2, 4].map((i) => parseInt(v.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-  const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return l > 0.36 ? '#3E3440' : '#FFFFFF';
-}
-const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? 's' : ''}`;
-
-let toastTimer;
-function toast(msg) {
-  const t = $('#toast');
-  t.textContent = msg;
-  t.classList.add('visible');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('visible'), 3800);
-}
-
-/* ---------- Fenêtre de dialogue ---------- */
-function openDialog(html, handlers = {}, classe = '') {
-  const d = $('#dialog');
-  d.className = `dialog ${classe}`;
-  if (d.open) d.close();
-  d.innerHTML = `<div class="dialog-corps">${html}</div>`;
-  d.onchange = null;
-  d.oninput = null;
-  return new Promise((resolve) => {
-    let fini = false;
-    const fermer = (v) => { if (fini) return; fini = true; if (d.open) d.close(); resolve(v); };
-    d.onclick = (e) => {
-      const b = e.target.closest('[data-choix]');
-      if (!b) return;
-      e.preventDefault();
-      const v = b.dataset.choix;
-      if (handlers[v]) {
-        const r = handlers[v](d, b);
-        Promise.resolve(r)
-          .then((res) => { if (res !== false) fermer(v); })
-          .catch((err) => { console.error(err); toast(`Problème : ${err && err.message ? err.message : 'action impossible'}.`); });
-      } else {
-        fermer(v);
-      }
-    };
-    d.oncancel = (e) => { e.preventDefault(); fermer('annuler'); };
-    d.showModal();
-    const premier = d.querySelector('[data-focus], input[type="text"]');
-    if (premier) premier.focus();
-  });
-}
-
-/* ---------- Icônes ---------- */
-const svg = (p, w = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
-const ICON = {
-  accueil: svg('<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>'),
-  calendrier: svg('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'),
-  taches: svg('<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>'),
-  matieres: svg('<path d="M4 5h11a3 3 0 013 3v11H7a3 3 0 01-3-3z"/><path d="M4 16a3 3 0 013-3h11"/>'),
-  sauvegarde: svg('<path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4"/><path d="M8 20v-6h8v6"/>'),
-  apropos: svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5v.01"/>'),
-  haut: svg('<path d="M6 15l6-6 6 6"/>', 2.2),
-  bas: svg('<path d="M6 9l6 6 6-6"/>', 2.2),
-  gauche: svg('<path d="M15 6l-6 6 6 6"/>', 2.2),
-  droite: svg('<path d="M9 6l6 6-6 6"/>', 2.2),
-  crayon: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/>'),
-  poubelle: svg('<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/>'),
-  plus: svg('<path d="M12 5v14M5 12h14"/>', 2.4),
-  trombone: svg('<path d="M20 12l-7.5 7.5a5 5 0 01-7-7L13 5a3.5 3.5 0 015 5l-7.5 7.5a2 2 0 01-3-3L15 7"/>'),
-  lien: svg('<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/>'),
-};
 
 /* ---------- Données ---------- */
 async function chargerDonnees() {
-  const [subjects, tasks] = await Promise.all([getAll('subjects'), getAll('tasks')]);
+  const [subjects, tasks, sessions, decks, cards, reviews, notes] = await Promise.all(
+    ['subjects', 'tasks', 'sessions', 'decks', 'cards', 'reviews', 'notes'].map((s) => getAll(s)),
+  );
   state.subjects = subjects.sort((a, b) => a.order - b.order);
   state.tasks = tasks;
+  state.sessions = sessions;
+  state.decks = decks.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  state.cards = cards;
+  state.reviews = reviews;
+  state.notes = notes;
+  state.chrono = await getMeta('chrono');
+  const reglages = await getMeta('reglages');
+  state.settings = { ...REGLAGES_DEFAUT, ...(reglages || {}), srs: { ...REGLAGES_DEFAUT.srs, ...((reglages && reglages.srs) || {}) } };
   state.lastBackupAt = await getMeta('lastBackupAt');
+  state.lastFullBackupAt = await getMeta('lastFullBackupAt');
   state.lastRestoreAt = await getMeta('lastRestoreAt');
 }
 
@@ -167,7 +50,6 @@ async function verifierStockage() {
   try { state.estimate = navigator.storage.estimate ? await navigator.storage.estimate() : null; } catch { state.estimate = null; }
 }
 
-const matiere = (id) => state.subjects.find((s) => s.id === id) || null;
 function trierTaches(liste, faitesEnBas = true) {
   return liste.slice().sort((a, b) => {
     if (faitesEnBas && a.done !== b.done) return a.done ? 1 : -1;
@@ -184,8 +66,7 @@ function validerNom(nom, sauf = null) {
   const n = nom.trim();
   if (!n) return 'Donne un nom à la matière.';
   if (n.length > 40) return '40 caractères maximum.';
-  const doublon = state.subjects.some((s) => s.id !== sauf && s.name.toLocaleLowerCase('fr') === n.toLocaleLowerCase('fr'));
-  if (doublon) return 'Cette matière existe déjà.';
+  if (state.subjects.some((s) => s.id !== sauf && s.name.toLocaleLowerCase('fr') === n.toLocaleLowerCase('fr'))) return 'Cette matière existe déjà.';
   return '';
 }
 
@@ -218,22 +99,6 @@ async function deplacer(id, sens) {
   if (bouton && !bouton.disabled) bouton.focus();
 }
 
-function nuancier(nomGroupe, selection, palette = PALETTE) {
-  const estPerso = selection && !palette.some((p) => p.c.toLowerCase() === selection.toLowerCase());
-  return `<div class="nuancier" role="radiogroup" aria-label="Couleur">
-    ${palette.map((p) => `<label><input type="radio" name="${nomGroupe}" value="${p.c}" ${p.c.toLowerCase() === (selection || '').toLowerCase() ? 'checked' : ''}><span class="rond" style="background:${p.c}"></span><span class="visually-hidden">${p.n}</span></label>`).join('')}
-    <label class="perso"><input type="radio" name="${nomGroupe}" value="perso" ${estPerso ? 'checked' : ''} class="visually-hidden">
-      <input type="color" data-perso="${nomGroupe}" value="${estPerso ? selection : palette[0].c}" aria-label="Choisir ma couleur"> Ma couleur</label>
-  </div>`;
-}
-
-function couleurChoisie(racine, nomGroupe, palette = PALETTE) {
-  const coche = racine.querySelector(`input[name="${nomGroupe}"]:checked`);
-  if (!coche) return palette[0].c;
-  if (coche.value === 'perso') return racine.querySelector(`[data-perso="${nomGroupe}"]`).value.toUpperCase();
-  return coche.value;
-}
-
 async function modifierMatiere(id) {
   const s = matiere(id);
   if (!s) return;
@@ -249,9 +114,7 @@ async function modifierMatiere(id) {
       const err = validerNom(nom, id);
       if (err) { d.querySelector('#edit-erreur').textContent = err; return false; }
       await put('subjects', { ...s, name: nom.trim(), color: couleurChoisie(d, 'edit-couleur'), updatedAt: new Date().toISOString() });
-      await chargerDonnees();
-      render();
-      toast('Matière modifiée.');
+      await chargerDonnees(); render(); toast('Matière modifiée.');
       return true;
     },
   });
@@ -263,17 +126,17 @@ async function supprimerMatiere(id) {
   const liees = state.tasks.filter((t) => t.subjectId === id);
   const choix = await openDialog(`
     <h2>Supprimer « ${esc(s.name)} » ?</h2>
-    <p class="texte">La matière disparaîtra de l’app.${liees.length ? ` Les ${pluriel(liees.length, 'tâche')} liée${liees.length > 1 ? 's' : ''} sont conservée${liees.length > 1 ? 's' : ''}, sans matière.` : ''}</p>
+    <p class="texte">La matière disparaîtra de l’app. Les tâches, paquets et heures liés sont conservés, sans matière.</p>
     <p class="aide">Tu pourras la retrouver seulement en restaurant une sauvegarde faite avant.</p>
     <div class="actions"><button class="btn" data-choix="annuler" data-focus>Annuler</button><button class="btn danger" data-choix="ok">Supprimer</button></div>
   `);
   if (choix !== 'ok') return;
   const now = new Date().toISOString();
   if (liees.length) await putMany('tasks', liees.map((t) => ({ ...t, subjectId: null, updatedAt: now })));
+  const paquets = state.decks.filter((d) => d.subjectId === id);
+  if (paquets.length) await putMany('decks', paquets.map((d) => ({ ...d, subjectId: null, updatedAt: now })));
   await remove('subjects', id);
-  await chargerDonnees();
-  render();
-  toast('Matière supprimée.');
+  await chargerDonnees(); render(); toast('Matière supprimée.');
 }
 
 /* ---------- Tâches ---------- */
@@ -350,6 +213,7 @@ async function editerTache(id = null, defauts = {}) {
         <div class="actions"><button class="btn primaire" data-choix="lien-ajouter">Ajouter le lien</button></div>
       </div>
     </div>
+    ${existante ? `<div class="champ"><span class="label">Temps chronométré</span><div id="t-seances">${htmlSeances(t.id)}</div></div>` : ''}
     <p class="erreur" id="t-erreur" role="alert"></p>
     <div class="actions actions-bas">
       ${existante ? `<button class="btn discret" data-choix="supprimer">${ICON.poubelle} Supprimer</button><span class="espace"></span>` : ''}
@@ -372,8 +236,7 @@ async function editerTache(id = null, defauts = {}) {
       pj.push({ id: uid(), type: 'link', name: nom, url });
       d.querySelector('#t-lien-url').value = ''; d.querySelector('#t-lien-nom').value = '';
       d.querySelector('#t-lien-form').hidden = true;
-      erreur(d, '');
-      rafraichirPJ(d);
+      erreur(d, ''); rafraichirPJ(d);
       return false;
     },
     'retirer-pj': (d, b) => {
@@ -394,9 +257,16 @@ async function editerTache(id = null, defauts = {}) {
       setTimeout(() => URL.revokeObjectURL(url), 60000);
       return false;
     },
+    'seance-suppr': async (d, b) => {
+      await supprimerSeance(b.dataset.seance);
+      d.querySelector('#t-seances').innerHTML = htmlSeances(t.id);
+      toast('Séance supprimée.');
+      return false;
+    },
     supprimer: async () => {
-      const choix = await confirmer(`Supprimer « ${t.title} » ?`, 'La tâche et ses fichiers joints seront supprimés.', 'Supprimer');
+      const choix = await confirmer(`Supprimer « ${t.title} » ?`, 'La tâche et ses fichiers joints seront supprimés. Le temps déjà chronométré reste compté dans les heures.', 'Supprimer');
       if (choix !== 'ok') { editerTache(t.id); return true; }
+      if (state.chrono && state.chrono.taskId === t.id) { await setMeta('chrono', null); state.chrono = null; }
       await deleteTaskWithFiles(t.id, (t.attachments || []).filter((a) => a.type === 'file').map((a) => a.id));
       await chargerDonnees(); render(); toast('Tâche supprimée.');
       return true;
@@ -427,8 +297,7 @@ async function editerTache(id = null, defauts = {}) {
       const avant = (t.attachments || []).filter((a) => a.type === 'file').map((a) => a.id);
       const retires = avant.filter((k) => !pj.some((a) => a.id === k));
       await saveTaskWithFiles(tache, nouveauxFichiers, retires);
-      await chargerDonnees();
-      render();
+      await chargerDonnees(); render();
       toast(existante ? 'Tâche enregistrée.' : 'Tâche créée.');
       return true;
     },
@@ -438,6 +307,7 @@ async function editerTache(id = null, defauts = {}) {
   const apercu = () => {
     const c = couleurChoisie(d, 't-couleur', COULEURS_TACHE);
     const el = d.querySelector('#t-apercu');
+    if (!el) return;
     el.style.background = c; el.style.color = encreSur(c);
     el.textContent = d.querySelector('#t-titre').value.trim() || 'Ma tâche';
   };
@@ -466,15 +336,9 @@ async function editerTache(id = null, defauts = {}) {
   await promesse;
 }
 
-function confirmer(titre, texte, bouton) {
-  return openDialog(`<h2>${esc(titre)}</h2><p class="texte">${esc(texte)}</p>
-    <div class="actions"><button class="btn" data-choix="annuler" data-focus>Annuler</button><button class="btn danger" data-choix="ok">${esc(bouton)}</button></div>`);
-}
-
 /* ---------- Sauvegarde ---------- */
-async function sauvegarder() {
-  const backup = await buildBackup(APP_VERSION);
-  const file = backupToFile(backup);
+async function sauvegarder(complete = false) {
+  const file = await buildBackupFile(APP_VERSION, complete);
   let res = await saveFile(file);
   if (res === 'needs-tap') {
     let resultat = 'cancelled';
@@ -489,8 +353,9 @@ async function sauvegarder() {
     const now = new Date().toISOString();
     await setMeta('lastBackupAt', now);
     state.lastBackupAt = now;
+    if (complete) { await setMeta('lastFullBackupAt', now); state.lastFullBackupAt = now; }
     render();
-    toast(res === 'shared' ? 'Sauvegarde enregistrée.' : 'Sauvegarde téléchargée (dossier Téléchargements).');
+    toast(`${complete ? 'Sauvegarde complète' : 'Sauvegarde rapide'} ${res === 'shared' ? 'enregistrée' : 'téléchargée'} (${mo(file.size)}).`);
     return true;
   }
   toast('Sauvegarde annulée : rien n’a été enregistré.');
@@ -501,9 +366,8 @@ async function lireFichierRestauration(input) {
   const file = input.files && input.files[0];
   input.value = '';
   if (!file) return;
-  if (file.size > 500 * 1048576) { toast('Fichier trop lourd pour être une sauvegarde.'); return; }
-  const texte = await file.text();
-  const v = await verifyBackup(texte);
+  if (file.size > 1024 * 1048576) { toast('Fichier trop lourd pour être une sauvegarde.'); return; }
+  const v = await verifyBackupFile(file);
   if (!v.ok) {
     await openDialog(`
       <h2>Ce fichier ne peut pas être restauré</h2>
@@ -514,11 +378,12 @@ async function lireFichierRestauration(input) {
     return;
   }
   const s = v.summary;
-  const contenu = [pluriel(s.subjects, 'matière'), pluriel(s.tasks, 'tâche'), pluriel(s.files, 'fichier joint')].join(' · ');
+  const contenu = [pluriel(s.subjects, 'matière'), pluriel(s.tasks, 'tâche'), pluriel(s.cards, 'flashcard'), pluriel(s.sessions, 'séance'),
+    v.kind === 'complete' ? pluriel(s.files, 'fichier joint', 'fichiers joints') : 'sans fichiers joints'].join(' · ');
   const choix = await openDialog(`
     <h2>Restaurer cette sauvegarde ?</h2>
-    <div class="carte vert"><p class="texte" style="color:inherit"><b>Fichier vérifié</b> · sauvegarde du ${esc(quand(s.exportedAt))}<br>${esc(contenu)}</p></div>
-    <p class="texte">La restauration <b>remplace toutes les données actuelles</b> de l’app par celles de ce fichier.</p>
+    <div class="carte vert"><p class="texte" style="color:inherit"><b>Fichier vérifié</b> · sauvegarde ${v.kind === 'complete' ? 'complète' : 'rapide'} du ${esc(quand(s.exportedAt))}<br>${esc(contenu)}</p></div>
+    <p class="texte">La restauration <b>remplace les données actuelles</b> de l’app par celles de ce fichier.${v.kind === 'complete' ? '' : ' Les fichiers joints déjà présents dans l’app sont conservés.'}</p>
     <p class="aide">Conseil : sauvegarde d’abord l’état actuel, pour pouvoir revenir en arrière.</p>
     <div class="actions">
       <button class="btn" data-choix="annuler" data-focus>Annuler</button>
@@ -527,15 +392,16 @@ async function lireFichierRestauration(input) {
     </div>
   `);
   if (choix === 'sauver') {
-    const ok = await sauvegarder();
+    const ok = await sauvegarder(v.kind === 'complete');
     if (!ok) return;
     const confirme = await confirmer('État actuel sauvegardé', `Restaurer maintenant la sauvegarde du ${quand(s.exportedAt)} ?`, 'Restaurer');
     if (confirme !== 'ok') return;
   } else if (choix !== 'ok') {
     return;
   }
-  await restoreBackup(v.backup);
+  await restoreVerified(v);
   await chargerDonnees();
+  nouvelleSeance();
   render();
   toast('Sauvegarde restaurée.');
 }
@@ -598,11 +464,13 @@ async function chercherMiseAJour() {
 /* ---------- Affichage : éléments communs ---------- */
 function nav() {
   const rappel = !sauvegardeDuJour();
-  const actif = state.route === 'jour' ? 'calendrier' : state.route;
+  const actif = ROUTES_CACHEES[state.route] || state.route;
+  const dues = aFaireAujourdhui();
+  const nbCartes = dues.numeriques.length + dues.papier.length;
   return `<nav class="nav" aria-label="Menu principal">
     <div class="nav-titre"><img src="icon-192.png" alt=""> caca</div>
     ${Object.entries(ROUTES).map(([id, nom]) => `
-      <a href="#/${id}" ${actif === id ? 'aria-current="page"' : ''}>${ICON[id]}<span>${nom}</span>${id === 'sauvegarde' && rappel ? '<span class="pastille" aria-label="Sauvegarde à faire"></span>' : ''}</a>`).join('')}
+      <a href="#/${id}" ${actif === id ? 'aria-current="page"' : ''}>${ICON[id]}<span>${nom}</span>${(id === 'sauvegarde' && rappel) || (id === 'cartes' && nbCartes) ? `<span class="pastille" aria-label="${id === 'cartes' ? `${nbCartes} à réviser` : 'Sauvegarde à faire'}"></span>` : ''}</a>`).join('')}
   </nav>`;
 }
 
@@ -622,12 +490,15 @@ function ligneTache(t, { avecDate = false } = {}) {
   const m = matiere(t.subjectId);
   const p = PRIORITES[t.priority] || PRIORITES.normale;
   const nbPJ = (t.attachments || []).length;
+  const temps = tempsTache(t.id);
+  const actif = state.chrono && state.chrono.taskId === t.id;
   const infos = [
     avecDate && t.date ? `<span>${esc(dateCourte(t.date))}</span>` : '',
     t.durationMin ? `<span>${duree(t.durationMin)}</span>` : '',
     `<span style="color:${p.c};font-weight:800">${p.n}</span>`,
     m ? `<span class="puce-mini"><span class="point" style="background:${esc(m.color)}"></span>${esc(m.name)}</span>` : '',
     nbPJ ? `<span class="puce-mini">${ICON.trombone}${nbPJ}</span>` : '',
+    temps ? `<span class="puce-mini">⏱ ${dureeSec(temps)}</span>` : '',
   ].filter(Boolean).join('<span aria-hidden="true">·</span>');
   return `<li class="tache ${t.done ? 'faite' : ''}">
     <input type="checkbox" data-action="cocher" data-id="${t.id}" ${t.done ? 'checked' : ''} aria-label="${t.done ? 'Remettre à faire' : 'Terminer'} : ${esc(t.title)}">
@@ -635,6 +506,7 @@ function ligneTache(t, { avecDate = false } = {}) {
       <span class="puce-tache" style="background:${esc(t.color)};color:${encreSur(t.color)}">${t.time ? `<b>${esc(t.time)}</b> · ` : ''}${esc(t.title)}</span>
       <span class="tache-infos">${infos}</span>
     </button>
+    ${t.done ? '' : `<button class="btn icone chrono-btn ${actif ? 'actif' : ''}" data-action="${actif ? (state.chrono.startedAt ? 'chrono-pause' : 'chrono-reprendre') : 'chrono-lancer'}" data-id="${t.id}" aria-label="${actif ? (state.chrono.startedAt ? 'Mettre en pause' : 'Reprendre') : 'Lancer le chronomètre'} : ${esc(t.title)}">${actif && state.chrono.startedAt ? ICON.pause : ICON.play}</button>`}
   </li>`;
 }
 
@@ -642,13 +514,26 @@ function listeTaches(liste, opts) {
   return liste.length ? `<ul class="taches">${liste.map((t) => ligneTache(t, opts)).join('')}</ul>` : '';
 }
 
+function texteDerniere() {
+  const j = joursDepuis(state.lastBackupAt);
+  if (j === null) return 'Aucune sauvegarde pour l’instant.';
+  if (j === 0) return `Dernière sauvegarde aujourd’hui à ${heure(new Date(state.lastBackupAt))}.`;
+  if (j === 1) return 'Dernière sauvegarde hier.';
+  return `Dernière sauvegarde il y a ${j} jours.`;
+}
+
 function carteSauvegarde() {
   const ok = sauvegardeDuJour();
+  const complete = completeConseillee();
   return `<section class="carte ${ok ? 'vert' : 'rose'}" aria-labelledby="titre-sauv">
     <span class="etiquette" style="color:inherit">Sauvegarde du jour</span>
     <h2 id="titre-sauv">${ok ? 'C’est fait pour aujourd’hui' : 'Pas encore faite aujourd’hui'}</h2>
     <p class="texte" style="color:inherit">${esc(texteDerniere())}</p>
-    ${ok ? '' : '<div class="actions"><button class="btn primaire" data-action="sauvegarder">Sauvegarder maintenant</button></div>'}
+    ${complete ? `<p class="texte" style="color:inherit"><b>Sauvegarde complète conseillée</b> (avec tes PDF) : ${state.lastFullBackupAt ? `la dernière date d’il y a ${joursDepuis(state.lastFullBackupAt)} jours` : 'tu n’en as pas encore fait'}.</p>` : ''}
+    <div class="actions">
+      ${ok ? '' : '<button class="btn primaire" data-action="sauvegarder">Sauvegarde rapide</button>'}
+      ${complete ? '<button class="btn" data-action="sauvegarder-complete">Sauvegarde complète</button>' : ''}
+    </div>
   </section>`;
 }
 
@@ -658,8 +543,10 @@ function pageAccueil() {
   const duJour = tachesDu(aujourdhui());
   const faites = duJour.filter((t) => t.done).length;
   const retard = enRetard();
+  const cartes = aFaireAujourdhui();
+  const j = ecartJours(aujourdhui(), state.settings.objectif);
   return `
-    <div class="entete"><div><h1 tabindex="-1">Bonjour</h1><p class="sous-titre">${esc(dateLongue())}</p></div>
+    <div class="entete"><div><h1 tabindex="-1">Bonjour</h1><p class="sous-titre">${esc(dateLongue())}${j >= 0 ? ` · <b>J-${j}</b> avant les écrits` : ''}</p></div>
       <button class="btn primaire" data-action="nouvelle-tache">${ICON.plus} Tâche</button></div>
     <div class="grille">
       <section class="carte" aria-labelledby="titre-jour">
@@ -670,6 +557,13 @@ function pageAccueil() {
         ${retard.length ? `<p class="texte"><a href="#/taches"><b>${pluriel(retard.length, 'tâche')} en retard</b></a> : à reprogrammer.</p>` : ''}
         <div class="actions"><a class="btn" href="#/jour/${aujourdhui()}">Voir ma journée</a></div>
       </section>
+      <section class="carte mauve" aria-labelledby="titre-fc">
+        <span class="etiquette" style="color:#4E3A5C">Flashcards</span>
+        <h2 id="titre-fc">${cartes.numeriques.length ? `${pluriel(cartes.numeriques.length, 'carte')} à réviser` : 'Rien à réviser en numérique'}</h2>
+        ${cartes.papier.length ? `<p class="texte">Et ${pluriel(cartes.papier.length, 'carte papier', 'cartes papier')} à sortir.</p>` : ''}
+        ${cartes.plan.nouvelles.length ? `<p class="texte">${pluriel(cartes.plan.nouvelles.length, 'carte')} jamais vue${cartes.plan.nouvelles.length > 1 ? 's' : ''} · rythme : ${cartes.plan.quota} nouvelle${cartes.plan.quota > 1 ? 's' : ''} par jour.</p>` : ''}
+        <div class="actions">${cartes.numeriques.length ? '<a class="btn mauve" href="#/revision">Réviser</a>' : ''}<a class="btn" href="#/cartes">Mes flashcards</a></div>
+      </section>
       ${carteSauvegarde()}
       <section class="carte" aria-labelledby="titre-mat">
         <span class="etiquette">Mes matières</span>
@@ -677,11 +571,7 @@ function pageAccueil() {
         ${m.length ? `<div class="puces">${m.map((s) => `<span class="puce"><span class="point" style="background:${esc(s.color)}"></span>${esc(s.name)}</span>`).join('')}</div>` : '<p class="texte">Crée tes matières : elles serviront partout dans l’app.</p>'}
         <div class="actions"><a class="btn" href="#/matieres">${m.length ? 'Gérer les matières' : 'Créer mes matières'}</a></div>
       </section>
-    </div>
-    <section class="carte beige" aria-labelledby="titre-bientot">
-      <h2 id="titre-bientot">Bientôt dans l’app</h2>
-      <p class="texte">Les prochaines livraisons ajouteront les chronomètres et les heures par matière, les flashcards avec la méthode des J, la bulle pense-bête et la calculatrice.</p>
-    </section>`;
+    </div>`;
 }
 
 function pageCalendrier() {
@@ -721,9 +611,11 @@ function pageCalendrier() {
         <a class="btn icone" href="#/calendrier/${cm(prec)}" aria-label="Mois précédent">${ICON.gauche}</a>
         <a class="btn" href="#/calendrier">Aujourd’hui</a>
         <a class="btn icone" href="#/calendrier/${cm(suiv)}" aria-label="Mois suivant">${ICON.droite}</a>
+        <button class="btn icone" data-action="calculatrice" aria-label="Calculatrice">${ICON.calculatrice}</button>
         <button class="btn primaire" data-action="nouvelle-tache">${ICON.plus} Tâche</button>
       </div>
     </div>
+    ${carteHeures(base)}
     <div class="semaine" aria-hidden="true">${['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'].map((j) => `<span>${j}</span>`).join('')}</div>
     <div class="mois">${cases.join('')}</div>
     <p class="aide">Touche un jour pour voir sa journée. Les points indiquent le nombre de tâches restantes.</p>`;
@@ -735,13 +627,14 @@ function pageJour() {
   const liste = tachesDu(k);
   const faites = liste.filter((t) => t.done).length;
   const total = liste.reduce((s, t) => s + (t.durationMin || 0), 0);
+  const travaille = state.sessions.filter((s) => s.date === k).reduce((s, x) => s + x.seconds, 0);
   const prec = new Date(d); prec.setDate(d.getDate() - 1);
   const suiv = new Date(d); suiv.setDate(d.getDate() + 1);
   const titre = dateLongue(d);
+  const infos = [liste.length ? `${faites} sur ${liste.length} terminée${faites > 1 ? 's' : ''}` : 'Aucune tâche ce jour-là', total ? `${duree(total)} prévues` : '', travaille ? `${dureeSec(travaille)} chronométrées` : ''].filter(Boolean).join(' · ');
   return `
     <div class="entete">
-      <div><h1 tabindex="-1">${esc(titre.charAt(0).toUpperCase() + titre.slice(1))}</h1>
-        <p class="sous-titre">${liste.length ? `${faites} sur ${liste.length} terminée${faites > 1 ? 's' : ''}${total ? ` · ${duree(total)} prévues` : ''}` : 'Aucune tâche ce jour-là'}</p></div>
+      <div><h1 tabindex="-1">${esc(titre.charAt(0).toUpperCase() + titre.slice(1))}</h1><p class="sous-titre">${infos}</p></div>
       <div class="actions">
         <a class="btn icone" href="#/jour/${cle(prec)}" aria-label="Jour précédent">${ICON.gauche}</a>
         <a class="btn" href="#/calendrier/${k.slice(0, 7)}">Mois</a>
@@ -750,7 +643,8 @@ function pageJour() {
       </div>
     </div>
     ${liste.length ? `<div class="jauge" aria-hidden="true"><div style="width:${Math.round((faites / liste.length) * 100)}%"></div></div>` : ''}
-    <section class="carte">${liste.length ? listeTaches(liste) : '<p class="vide">Rien de prévu. Ajoute une tâche avec le bouton « Tâche ».</p>'}</section>`;
+    <section class="carte">${liste.length ? listeTaches(liste) : '<p class="vide">Rien de prévu. Ajoute une tâche avec le bouton « Tâche ».</p>'}</section>
+    <p class="aide">Le bouton ▶ lance le chronomètre d’une tâche : le temps est ajouté à sa matière.</p>`;
 }
 
 function pageTaches() {
@@ -778,7 +672,7 @@ function pageMatieres() {
   const libre = PALETTE.find((p) => !state.subjects.some((s) => s.color.toLowerCase() === p.c.toLowerCase())) || PALETTE[0];
   const n = state.subjects.length;
   return `
-    <div class="entete"><div><h1 tabindex="-1">Matières</h1><p class="sous-titre">Chaque matière a sa couleur, utilisée partout dans l’app.</p></div></div>
+    <div class="entete"><div><h1 tabindex="-1">Matières</h1><p class="sous-titre">Chaque matière a sa couleur, utilisée partout : tâches, heures, flashcards.</p></div><a class="btn" href="#/reglages">Réglages</a></div>
     <form class="carte" id="form-matiere" novalidate>
       <h2>Ajouter une matière</h2>
       <div class="champ"><label for="nom-matiere">Nom</label><input type="text" id="nom-matiere" maxlength="40" placeholder="Ex. : Français" autocomplete="off" aria-describedby="erreur-matiere"></div>
@@ -804,23 +698,26 @@ function pageSauvegarde() {
   const est = state.estimate;
   const pct = est && est.quota ? Math.min(100, Math.max(1, Math.round((est.usage / est.quota) * 100))) : null;
   return `
-    <div class="entete"><div><h1 tabindex="-1">Sauvegarde</h1><p class="sous-titre">Tes données ne quittent jamais l’iPad : la sauvegarde est un fichier que tu ranges toi-même. Elle contient aussi tes fichiers joints.</p></div></div>
+    <div class="entete"><div><h1 tabindex="-1">Sauvegarde</h1><p class="sous-titre">Tes données ne quittent jamais l’iPad : la sauvegarde est un fichier que tu ranges toi-même.</p></div></div>
     <div class="grille">
       ${carteSauvegarde()}
       <section class="carte" aria-labelledby="titre-hist">
-        <span class="etiquette">Historique</span>
-        <h2 id="titre-hist" class="visually-hidden">Historique</h2>
+        <span class="etiquette">Deux sortes de sauvegarde</span>
+        <h2 id="titre-hist" class="visually-hidden">Sauvegarder</h2>
+        <p class="texte"><b>Rapide</b> (chaque jour) : toutes tes données sans les fichiers joints. Quelques Ko.</p>
+        <p class="texte"><b>Complète</b> (chaque semaine) : tout, PDF et fichiers joints compris.</p>
         <div class="stat"><span>Dernière sauvegarde</span><b>${esc(quand(state.lastBackupAt))}</b></div>
+        <div class="stat"><span>Dernière complète</span><b>${esc(quand(state.lastFullBackupAt))}</b></div>
         <div class="stat"><span>Dernière restauration</span><b>${esc(quand(state.lastRestoreAt))}</b></div>
-        <div class="actions"><button class="btn primaire" data-action="sauvegarder">Sauvegarder maintenant</button></div>
+        <div class="actions"><button class="btn primaire" data-action="sauvegarder">Sauvegarde rapide</button><button class="btn" data-action="sauvegarder-complete">Sauvegarde complète</button></div>
       </section>
     </div>
     <section class="carte" aria-labelledby="titre-rest">
       <h2 id="titre-rest">Restaurer une sauvegarde</h2>
-      <p class="texte">Choisis un fichier <b>caca-sauvegarde-….json</b>. L’app vérifie d’abord qu’il est complet et intact, et te montre ce qu’il contient avant de remplacer quoi que ce soit.</p>
+      <p class="texte">Choisis un fichier <b>caca-sauvegarde-….json</b> ou <b>….zip</b>. L’app vérifie d’abord qu’il est complet et intact, et te montre ce qu’il contient avant de remplacer quoi que ce soit.</p>
       <div class="actions">
         <label class="btn" for="fichier-restauration">Choisir un fichier de sauvegarde</label>
-        <input type="file" id="fichier-restauration" accept=".json,application/json" class="visually-hidden">
+        <input type="file" id="fichier-restauration" accept=".json,.zip,application/json,application/zip" class="visually-hidden">
       </div>
     </section>
     <div class="grille">
@@ -832,16 +729,31 @@ function pageSauvegarde() {
       </section>
       <section class="carte mauve" aria-labelledby="titre-conseils">
         <h2 id="titre-conseils">Bien ranger tes sauvegardes</h2>
-        <p class="texte">Après « Sauvegarder », choisis <b>Enregistrer dans Fichiers</b>, puis un dossier « Sauvegardes caca » sur l’iPad ou dans iCloud Drive. Garde au moins les sauvegardes des 7 derniers jours.</p>
-        <p class="texte">Avant de supprimer l’icône de l’app, fais toujours une sauvegarde : supprimer l’icône efface ses données.</p>
+        <p class="texte">Enregistre-les dans un dossier « Sauvegardes caca » de l’app Fichiers. Garde les 7 dernières rapides et 1 ou 2 complètes sur l’iPad ; copie la complète de la semaine sur ton PC.</p>
+        <p class="texte">Avant de supprimer l’icône de l’app, fais toujours une sauvegarde complète : supprimer l’icône efface ses données.</p>
       </section>
     </div>`;
 }
 
-function pageApropos() {
+function pageReglages() {
   return `
-    <div class="entete"><div><h1 tabindex="-1">À propos</h1><p class="sous-titre">Ton app, sans compte, sans abonnement, sans envoi de données.</p></div></div>
+    <div class="entete"><div><h1 tabindex="-1">Réglages</h1><p class="sous-titre">Ton app, sans compte, sans abonnement, sans envoi de données.</p></div></div>
     <div class="grille">
+      <section class="carte" aria-labelledby="titre-mat-r">
+        <h2 id="titre-mat-r">Matières</h2>
+        <p class="texte">${state.subjects.length ? esc(state.subjects.map((s) => s.name).join(', ')) : 'Aucune matière.'}</p>
+        <div class="actions"><a class="btn" href="#/matieres">Gérer les matières</a></div>
+      </section>
+      <section class="carte" aria-labelledby="titre-presets">
+        <h2 id="titre-presets">Préréglages du chronomètre</h2>
+        <div class="puces">${state.settings.presets.map((m) => `<span class="puce">${duree(m)} <button class="btn-puce" data-action="preset-suppr" data-min="${m}" aria-label="Retirer ${duree(m)}">×</button></span>`).join('')}</div>
+        <p class="aide">Ajoute un préréglage au moment de lancer un chronomètre (« + Mon préréglage »).</p>
+      </section>
+      <section class="carte mauve" aria-labelledby="titre-ics">
+        <h2 id="titre-ics">Rappels dans l’app Calendrier</h2>
+        <p class="texte">L’app ne peut pas envoyer de notification quand elle est fermée. Elle peut en revanche ajouter tes tâches et des rappels quotidiens dans Calendrier, qui te prévient sur l’iPad (et sur l’iPhone si Calendrier est synchronisé).</p>
+        <div class="actions"><button class="btn mauve" data-action="ics-exporter">Créer les rappels</button></div>
+      </section>
       <section class="carte" aria-labelledby="titre-version">
         <h2 id="titre-version">Version</h2>
         <div class="stat"><span>Version de l’app</span><b>${APP_VERSION} · ${LOT}</b></div>
@@ -849,9 +761,9 @@ function pageApropos() {
         <div class="stat"><span>Hors ligne</span><b>${state.reg ? 'prêt' : 'pas encore prêt'}</b></div>
         <div class="actions"><button class="btn" data-action="chercher-maj">Rechercher une mise à jour</button></div>
       </section>
-      <section class="carte mauve" aria-labelledby="titre-donnees">
+      <section class="carte beige" aria-labelledby="titre-donnees">
         <h2 id="titre-donnees">Tes données</h2>
-        <p class="texte">Tout est enregistré uniquement sur cet appareil. Rien n’est envoyé sur internet. Seules les mises à jour de l’app sont téléchargées, jamais tes données. Les liens que tu ajoutes s’ouvrent dans leur propre app (Canva, Google, Gmail…).</p>
+        <p class="texte">Tout est enregistré uniquement sur cet appareil. Rien n’est envoyé sur internet : seules les mises à jour de l’app sont téléchargées. Les liens que tu ajoutes s’ouvrent dans leur propre app (Canva, Google, Gmail…).</p>
       </section>
     </div>`;
 }
@@ -863,14 +775,23 @@ function pageErreur() {
     <div class="actions"><button class="btn primaire" data-action="recharger">Réessayer</button></div></section>`;
 }
 
+function boutonBulle() {
+  if (state.fatal) return '';
+  const n = nombreBulle();
+  return `<button class="bulle-btn" data-action="bulle-ouvrir" aria-label="Ouvrir le pense-bête${n ? `, ${n} élément${n > 1 ? 's' : ''}` : ''}">${ICON.bulle}${n ? `<span class="bulle-nb" aria-hidden="true">${n > 9 ? '9+' : n}</span>` : ''}</button>`;
+}
+
 let routePrecedente = null;
 function render() {
-  const pages = { accueil: pageAccueil, calendrier: pageCalendrier, jour: pageJour, taches: pageTaches, matieres: pageMatieres, sauvegarde: pageSauvegarde, apropos: pageApropos };
+  const pages = {
+    accueil: pageAccueil, calendrier: pageCalendrier, jour: pageJour, taches: pageTaches, cartes: pageCartes, revision: pageRevision,
+    plan: pagePlan, matieres: pageMatieres, sauvegarde: pageSauvegarde, reglages: pageReglages,
+  };
   const contenu = state.fatal ? pageErreur() : pages[state.route]();
   const scroll = window.scrollY;
-  appEl.innerHTML = `${nav()}<main class="main" id="principal">${bandeaux()}${contenu}</main>`;
+  appEl.innerHTML = `${nav()}<main class="main" id="principal">${bandeaux()}${state.fatal ? '' : barreChrono()}${contenu}</main>${boutonBulle()}`;
   appEl.removeAttribute('aria-busy');
-  document.title = `${state.route === 'jour' ? 'Journée' : ROUTES[state.route]} · caca`;
+  document.title = `${TITRES[state.route] || ROUTES[state.route]} · caca`;
   const cleRoute = `${state.route}/${state.param || ''}`;
   if (routePrecedente !== null && routePrecedente !== cleRoute) {
     const h1 = appEl.querySelector('h1');
@@ -885,42 +806,50 @@ function render() {
 function lireRoute() {
   const [r, p] = location.hash.replace(/^#\/?/, '').split('/');
   if (r === 'jour') { state.route = 'jour'; state.param = p || aujourdhui(); return; }
-  state.route = ROUTES[r] ? r : 'accueil';
+  if (r === 'apropos') { state.route = 'reglages'; state.param = null; return; }
+  state.route = ROUTES[r] || TITRES[r] ? r : 'accueil';
   state.param = p || null;
 }
 
+hooks.render = render;
+hooks.charger = chargerDonnees;
+brancherRendu(render);
+
 /* ---------- Événements ---------- */
-async function securise(fn) {
-  try { await fn(); } catch (err) {
-    console.error(err);
-    const quota = err && (err.name === 'QuotaExceededError');
-    toast(quota ? 'Stockage plein : libère de la place sur l’iPad puis réessaie.' : `Problème : ${err && err.message ? err.message : 'action impossible'}.`);
-  }
-}
+const actions = {
+  ...actionsChrono, ...actionsCartes, ...actionsOutils,
+  sauvegarder: () => sauvegarder(false),
+  'sauvegarder-complete': () => sauvegarder(true),
+  monter: (el) => deplacer(el.dataset.id, -1),
+  descendre: (el) => deplacer(el.dataset.id, 1),
+  modifier: (el) => modifierMatiere(el.dataset.id),
+  supprimer: (el) => supprimerMatiere(el.dataset.id),
+  proteger: () => proteger(),
+  'chercher-maj': () => chercherMiseAJour(),
+  maj: () => appliquerMiseAJour(),
+  'sauver-puis-maj': async () => { if (await sauvegarder(false)) appliquerMiseAJour(); },
+  recharger: () => location.reload(),
+  'nouvelle-tache': (el) => editerTache(null, { date: el.dataset.jour === undefined ? (state.route === 'jour' ? state.param : aujourdhui()) : (el.dataset.jour || null) }),
+  'editer-tache': (el) => editerTache(el.dataset.id),
+  'ouvrir-jour': (el) => { location.hash = `#/jour/${el.dataset.jour}`; },
+  'preset-suppr': async (el) => {
+    const m = Number(el.dataset.min);
+    if (state.settings.presets.length <= 1) { toast('Garde au moins un préréglage.'); return; }
+    state.settings = { ...state.settings, presets: state.settings.presets.filter((x) => x !== m) };
+    await setMeta('reglages', state.settings);
+    render();
+    toast(`Préréglage ${duree(m)} retiré.`);
+  },
+};
 
 appEl.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
   if (!el) return;
-  const { action, id, jour } = el.dataset;
+  if (el.getAttribute('aria-disabled') === 'true') { e.preventDefault(); return; }
+  const { action, id } = el.dataset;
   if (action === 'cocher') { securise(() => cocher(id, el.checked)); return; }
-  securise(async () => {
-    switch (action) {
-      case 'sauvegarder': await sauvegarder(); break;
-      case 'monter': await deplacer(id, -1); break;
-      case 'descendre': await deplacer(id, 1); break;
-      case 'modifier': await modifierMatiere(id); break;
-      case 'supprimer': await supprimerMatiere(id); break;
-      case 'proteger': await proteger(); break;
-      case 'chercher-maj': await chercherMiseAJour(); break;
-      case 'maj': appliquerMiseAJour(); break;
-      case 'sauver-puis-maj': if (await sauvegarder()) appliquerMiseAJour(); break;
-      case 'recharger': location.reload(); break;
-      case 'nouvelle-tache': await editerTache(null, { date: jour === undefined ? (state.route === 'jour' ? state.param : aujourdhui()) : (jour || null) }); break;
-      case 'editer-tache': await editerTache(id); break;
-      case 'ouvrir-jour': location.hash = `#/jour/${jour}`; break;
-      default: break;
-    }
-  });
+  const fn = actions[action];
+  if (fn) securise(() => fn(el));
 });
 
 appEl.addEventListener('submit', (e) => {
@@ -940,8 +869,14 @@ document.addEventListener('input', (e) => {
 appEl.addEventListener('change', (e) => {
   if (e.target.id === 'fichier-restauration') securise(() => lireFichierRestauration(e.target));
 });
+brancherEvenementsCartes(appEl);
 
-window.addEventListener('hashchange', () => { lireRoute(); state.formError = ''; render(); });
+window.addEventListener('hashchange', () => {
+  lireRoute();
+  state.formError = '';
+  if (state.route === 'revision') nouvelleSeance();
+  render();
+});
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && !state.fatal && !$('#dialog').open) securise(async () => { await chargerDonnees(); render(); });
@@ -963,7 +898,9 @@ async function demarrer() {
     state.fatal = err && err.message ? err.message : 'Erreur inconnue.';
   }
   await verifierStockage();
+  if (state.route === 'revision') nouvelleSeance();
   render();
+  demarrerTic();
   installerServiceWorker();
 }
 

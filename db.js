@@ -3,8 +3,8 @@
 // les données existantes ne sont jamais effacées par une mise à jour.
 
 export const DB_NAME = 'caca';
-export const SCHEMA_VERSION = 2;
-export const STORES = ['meta', 'subjects', 'tasks', 'files'];
+export const SCHEMA_VERSION = 3;
+export const STORES = ['meta', 'subjects', 'tasks', 'files', 'sessions', 'decks', 'cards', 'reviews', 'notes'];
 
 let dbPromise = null;
 
@@ -27,7 +27,16 @@ export function openDB() {
         tasks.createIndex('date', 'date');
         db.createObjectStore('files', { keyPath: 'id' });
       }
-      // Versions futures : if (event.oldVersion < 3) { ... }
+      if (event.oldVersion < 3) {
+        const sessions = db.createObjectStore('sessions', { keyPath: 'id' });
+        sessions.createIndex('taskId', 'taskId');
+        db.createObjectStore('decks', { keyPath: 'id' });
+        const cards = db.createObjectStore('cards', { keyPath: 'id' });
+        cards.createIndex('deckId', 'deckId');
+        db.createObjectStore('reviews', { keyPath: 'id' });
+        db.createObjectStore('notes', { keyPath: 'id' });
+      }
+      // Versions futures : if (event.oldVersion < 4) { ... }
     };
     request.onsuccess = () => {
       const db = request.result;
@@ -108,10 +117,11 @@ export async function exportAll() {
 }
 
 // Remplacement complet en une seule transaction : tout ou rien.
-export async function replaceAll(data) {
+export async function replaceAll(data, { garderFichiers = false } = {}) {
   const db = await openDB();
   const tx = db.transaction(STORES, 'readwrite');
   STORES.forEach((s) => {
+    if (garderFichiers && s === 'files') return;
     const os = tx.objectStore(s);
     os.clear();
     (data[s] || []).forEach((v) => os.put(v));
@@ -139,5 +149,24 @@ export async function deleteTaskWithFiles(taskId, fileIds) {
   const tx = db.transaction(['tasks', 'files'], 'readwrite');
   tx.objectStore('tasks').delete(taskId);
   fileIds.forEach((id) => tx.objectStore('files').delete(id));
+  await done(tx);
+}
+
+export async function deleteMany(store, keys) {
+  const db = await openDB();
+  const tx = db.transaction(store, 'readwrite');
+  keys.forEach((k) => tx.objectStore(store).delete(k));
+  await done(tx);
+}
+
+// Plusieurs écritures dans plusieurs tables, tout ou rien.
+export async function batch(ops) {
+  const stores = [...new Set(ops.map((o) => o.store))];
+  const db = await openDB();
+  const tx = db.transaction(stores, 'readwrite');
+  ops.forEach((o) => {
+    const os = tx.objectStore(o.store);
+    if (o.del) os.delete(o.del); else os.put(o.value);
+  });
   await done(tx);
 }

@@ -6,6 +6,9 @@ Application personnelle d'organisation, installée sur iPad depuis Safari (appli
 - Fonctionne hors ligne une fois installée.
 - Sauvegarde : fichier `.json` vérifié par empreinte SHA-256, à ranger dans l'app Fichiers.
 
+## Version 1.2.0 — version 1 complète (lots 3, 4 et 5)
+Chronomètre par tâche avec préréglages, heures par matière (semaine/mois), sauvegarde rapide (.json) et complète (.zip), flashcards numériques et papier avec méthode des J, import CSV, plan de révision, bulle pense-bête, calculatrice, rappels vers l'app Calendrier (.ics).
+
 ## Version 1.1.0 — lot 2 (tâches et calendrier)
 Tâches (texte, couleur, jour, heure, durée, priorité, matière, notes, fichiers et liens), calendrier mois et jour, page Tâches.
 
