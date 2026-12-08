@@ -215,7 +215,7 @@ export function bornesSemaine(k = aujourdhui()) {
   return [cle(lundi), cle(dimanche)];
 }
 
-export function carteHeures(moisBase) {
+export function carteHeures(moisBase, { accueil = false } = {}) {
   const semaine = state.vueHeures !== 'mois';
   let debut; let fin; let libelle;
   if (semaine) { [debut, fin] = bornesSemaine(); libelle = 'Cette semaine'; }
@@ -236,14 +236,17 @@ export function carteHeures(moisBase) {
   ];
   const total = lignes.reduce((s, l) => s + l.sec, 0);
   const max = Math.max(1, ...lignes.map((l) => l.sec));
-  return `<section class="carte carte-heures" aria-labelledby="titre-heures">
+  const k = aujourdhui();
+  const duJour = state.sessions.filter((x) => x.date === k).reduce((t, x) => t + x.seconds, 0);
+  return `<section class="carte carte-heures ${accueil ? 'pleine-largeur' : ''}" aria-labelledby="titre-heures">
     <div class="carte-tete">
-      <div class="titre-heures"><h2 id="titre-heures">Heures travaillées</h2><span class="aide">${esc(libelle)} : ${dureeSec(total)}</span></div>
+      <div class="titre-heures"><h2 id="titre-heures">Heures travaillées</h2>${accueil ? '' : `<span class="aide">${esc(libelle)} : ${dureeSec(total)}</span>`}</div>
       <div class="segments petit" role="group" aria-label="Période">
         <button data-action="heures-semaine" aria-pressed="${semaine}">Semaine</button>
         <button data-action="heures-mois" aria-pressed="${!semaine}">Mois</button>
       </div>
     </div>
+    ${accueil ? `<div class="heures-resume"><div><span class="etiquette">Aujourd’hui</span><b>${dureeSec(duJour)}</b></div><div><span class="etiquette">${esc(libelle)}</span><b>${dureeSec(total)}</b></div></div>` : ''}
     ${lignes.length ? `<div class="barres">${lignes.map((l) => `
       <div class="barre-ligne" title="${esc(l.nom)} : ${dureeSec(l.sec)}">
         <span class="barre-nom">${esc(l.nom)}</span>

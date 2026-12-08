@@ -6,6 +6,9 @@ Application personnelle d'organisation, installée sur iPad depuis Safari (appli
 - Fonctionne hors ligne une fois installée.
 - Sauvegarde : fichier `.json` vérifié par empreinte SHA-256, à ranger dans l'app Fichiers.
 
+## Version 1.3.1 — heures sur l'accueil
+Carte « Heures travaillées » en haut de l'accueil : total du jour, total de la semaine ou du mois, et détail par matière.
+
 ## Version 1.3.0 — matières prêtes, dossiers, révision libre
 12 matières créées d'office (seulement celles qui manquent), flashcards rangées par matière puis par dossier, révision « au hasard » dans tous les paquets ou au choix (matière, dossier, paquet ; toutes, jamais vues, à revoir ou ratées ; dans l'ordre ou mélangé), révision des cartes ratées en fin de séance, import avec choix des paquets, de la matière et du dossier (colonne `dossier` facultative dans le CSV).
 

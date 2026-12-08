@@ -1,5 +1,5 @@
 // Outils partagés par tous les écrans de l'app.
-export const APP_VERSION = '1.3.0';
+export const APP_VERSION = '1.3.1';
 export const LOT = 'version 1.3 : matières prêtes, dossiers, révision libre';
 
 export const PALETTE = [

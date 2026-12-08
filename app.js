@@ -564,6 +564,7 @@ function pageAccueil() {
     <div class="entete"><div><h1 tabindex="-1">Bonjour</h1><p class="sous-titre">${esc(dateLongue())}${j >= 0 ? ` · <b>J-${j}</b> avant les écrits` : ''}</p></div>
       <button class="btn primaire" data-action="nouvelle-tache">${ICON.plus} Tâche</button></div>
     <div class="grille">
+      ${carteHeures(new Date(), { accueil: true })}
       <section class="carte" aria-labelledby="titre-jour">
         <span class="etiquette">Aujourd’hui</span>
         <h2 id="titre-jour">${duJour.length ? `${faites} tâche${faites > 1 ? 's' : ''} sur ${duJour.length} terminée${faites > 1 ? 's' : ''}` : 'Rien de prévu'}</h2>
