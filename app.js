@@ -357,7 +357,7 @@ async function chercherMiseAJour() {
 function nav() {
   const rappel = !sauvegardeDuJour();
   return `<nav class="nav" aria-label="Menu principal">
-    <div class="nav-titre"><img src="icons/icon-192.png" alt=""> caca</div>
+    <div class="nav-titre"><img src="icon-192.png" alt=""> caca</div>
     ${Object.entries(ROUTES).map(([id, nom]) => `
       <a href="#/${id}" ${state.route === id ? 'aria-current="page"' : ''}>${ICON[id]}<span>${nom}</span>${id === 'sauvegarde' && rappel ? '<span class="pastille" aria-label="Sauvegarde à faire"></span>' : ''}</a>`).join('')}
   </nav>`;

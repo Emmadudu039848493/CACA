@@ -12,4 +12,4 @@ Installation, hors ligne, matières, sauvegarde et restauration, rappel de sauve
 ## Mettre à jour
 Remplacer les fichiers du dépôt par ceux de la nouvelle version. L'app installée propose la mise à jour au lancement suivant.
 
-Police Nunito : SIL Open Font License (voir `fonts/LICENSE-Nunito.txt`).
+Police Nunito : SIL Open Font License (voir `LICENSE-Nunito.txt`).
